@@ -30,3 +30,14 @@ export function saveAccountResources(storage,metadata){
  storage.setItem(key,JSON.stringify(resumableMetadata({...metadata,ownerEmail:owner})));
 }
 export function registrationPayload(name,idToken){return {action:'register',name:String(name).trim(),idToken};}
+
+const SETUP_PROGRESS='THERAPAY_SETUP_PROGRESS_V1';
+// Tab-scoped checkpoint: never includes passwords, Google tokens, Morning keys or clients.
+export function saveSetupProgress(storage,state,now=Date.now()){
+ if(!validEmail(state.profile?.email)||state.step<1)return;
+ storage.setItem(SETUP_PROGRESS,JSON.stringify({savedAt:now,profile:{name:String(state.profile.name||'').slice(0,100),email:state.profile.email.toLowerCase()},clinicName:String(state.clinic?.clinicName||'').slice(0,100),defaultRate:validRate(state.clinic?.defaultRate)?Number(state.clinic.defaultRate):350,environment:state.morning?.environment==='sandbox'?'sandbox':'production',apiSettingsOpened:state.apiSettingsOpened===true}));
+}
+export function readSetupProgress(storage,now=Date.now()){
+ try{const saved=JSON.parse(storage.getItem(SETUP_PROGRESS)||'null');if(!saved||!validEmail(saved.profile?.email)||typeof saved.profile.name!=='string'||!Number.isFinite(saved.savedAt)||now-saved.savedAt>12*60*60*1000||saved.savedAt>now)return null;return {profile:{name:saved.profile.name.slice(0,100),email:saved.profile.email.toLowerCase()},clinicName:String(saved.clinicName||'').slice(0,100),defaultRate:validRate(saved.defaultRate)?Number(saved.defaultRate):350,environment:saved.environment==='sandbox'?'sandbox':'production',apiSettingsOpened:saved.apiSettingsOpened===true};}catch{return null;}
+}
+export function clearSetupProgress(storage){storage.removeItem(SETUP_PROGRESS);}

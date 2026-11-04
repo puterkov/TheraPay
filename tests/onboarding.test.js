@@ -1,4 +1,14 @@
 import test from 'node:test';
+import {saveSetupProgress,readSetupProgress,clearSetupProgress} from '../onboarding/model.js';
+
+test('setup checkpoint preserves only non-secret progress, expires, and clears on completion',()=>{
+ const data=new Map(),storage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const state={step:2,profile:{name:'Owner',email:'OWNER@example.com'},clinic:{clinicName:'Clinic',defaultRate:400,password:'private-password'},morning:{environment:'sandbox',key:'private-key',secret:'private-secret'},googleToken:'private-token',identityToken:'private-identity',clients:[{name:'private-patient'}],apiSettingsOpened:true};
+ saveSetupProgress(storage,state,1000);const saved=readSetupProgress(storage,2000);
+ assert.equal(saved.profile.email,'owner@example.com');assert.equal(saved.clinicName,'Clinic');assert.equal(saved.environment,'sandbox');assert.equal(saved.apiSettingsOpened,true);
+ assert.ok(![...data.values()].join('').includes('private-'));
+ assert.equal(readSetupProgress(storage,1000+12*60*60*1000+1),null);clearSetupProgress(storage);assert.equal(readSetupProgress(storage,2000),null);
+});
 import assert from 'node:assert/strict';
 import {validateClinic,validateSelection,mapMorningClient,selectedPayload,contactChanges,resumableMetadata,formatTemplate,readAccountResources,saveAccountResources} from '../onboarding/model.js';
 

@@ -6,11 +6,13 @@ import * as model from '../onboarding/model.js';
 import {clinicContinuationUrl} from '../domain.js';
 import {SAMPLE_CLIENTS} from '../onboarding/demo.js';
 const source=fs.readFileSync(new URL('../onboarding/wizard.js',import.meta.url),'utf8').replace(/^import[^\n]*\n/gm,'');
-function fixture(demo=true){
+function fixture(demo=true,sessionData=new Map()){
+ const documentListeners=[];
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',innerHTML:'',elements:{},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},scrollIntoView(){}});return elements.get(id);};
- const context={...model,clinicContinuationUrl,SAMPLE_CLIENTS,upgradePasswordPolicy:async()=>({updated:false}),config:{},URL,URLSearchParams,TextDecoder,Uint8Array,console,location:{href:'https://therapay-start.vercel.app/onboarding.html',search:demo?'?demo=1':'',protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener(){}},setTimeout,clearTimeout};
+ const sessionStorage={getItem:k=>sessionData.get(k)||null,setItem:(k,v)=>sessionData.set(k,v),removeItem:k=>sessionData.delete(k)};
+ const context={...model,clinicContinuationUrl,SAMPLE_CLIENTS,sessionStorage,localStorage:{getItem:()=>null},upgradePasswordPolicy:async()=>({updated:false}),config:{},URL,URLSearchParams,TextDecoder,Uint8Array,console,location:{href:'https://therapay-start.vercel.app/onboarding.html',search:demo?'?demo=1':'',protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener:(type,fn)=>documentListeners.push({type,fn})},setTimeout,clearTimeout};
  vm.createContext(context);vm.runInContext(source+'\nglobalThis.api={state,render,work,next};',context);
- return {context,api:context.api,element,run:code=>vm.runInContext(code,context)};
+ return {context,api:context.api,element,documentListeners,run:code=>vm.runInContext(code,context)};
 }
 test('one Google submit both connects and advances; pending approval stays on the same screen with one primary action',async()=>{
  const f=fixture();f.api.state.step=1;let calls=0;
@@ -117,4 +119,33 @@ test('completed existing clinic gets the same permanent link after password veri
  await f.run('resumeClinic()');assert.equal(f.api.state.finished,true);
  assert.match(f.element('wizard-content').innerHTML,/#clinic=EXISTING/);
  assert.equal(f.api.state.clinic.password,'');
+});
+
+test('reload after Google settings resumes stage two with safe fields and fresh identity verification',async()=>{
+ const sessionData=new Map(),storage={setItem:(k,v)=>sessionData.set(k,v)};
+ model.saveSetupProgress(storage,{step:2,profile:{name:'Owner',email:'owner@example.com'},clinic:{clinicName:'Existing setup',defaultRate:420,password:'Never saved'},morning:{environment:'sandbox',secret:'Never saved'},apiSettingsOpened:true});
+ const f=fixture(false,sessionData);f.run('mountGoogleIdentity=async()=>{}');
+ assert.equal(f.api.state.step,1);assert.equal(f.api.state.recovering,true);assert.equal(f.api.state.clinic.clinicName,'Existing setup');assert.equal(f.api.state.clinic.defaultRate,420);assert.equal(f.api.state.morning.environment,'sandbox');
+ assert.equal(f.api.state.clinic.password,'');assert.equal(f.api.state.googleToken,'');assert.equal(f.api.state.morning.secret,'');
+ assert.match(f.element('wizard-content').innerHTML,/ממשיכים את ההקמה הקודמת/);assert.equal(f.element('wizard-next').hidden,true);
+ f.api.state.identityToken='fresh-identity';f.api.render();assert.match(f.element('wizard-content').innerHTML,/חזרת מהגדרות Google/);
+ f.context.registerIdentity=async()=>({receipt:'fresh-receipt'});let connections=0;
+ f.context.connectStub=async()=>{connections++;f.api.state.resourcesReady=true;};f.run('connectWorkspace=connectStub');
+ await f.api.work(f.api.next);assert.equal(connections,1);assert.equal(f.api.state.step,2);assert.equal(f.api.state.receipt,'fresh-receipt');assert.equal(f.api.state.clinic.clinicName,'Existing setup');
+});
+
+test('failed recovery verification stays at Google stage and does not reconnect or advance',async()=>{
+ const f=fixture(false);Object.assign(f.api.state,{step:1,recovering:true,profile:{name:'Owner',email:'owner@example.com'},identityToken:'fresh-identity'});
+ f.context.registerIdentity=async()=>{throw Error('Identity rejected');};f.run('connectWorkspace=async()=>{throw Error("Must not create resources")}');
+ await assert.rejects(f.api.next(),/Identity rejected/);assert.equal(f.api.state.step,1);assert.equal(f.api.state.receipt,'');
+});
+
+test('visible Google settings link checkpoints its visit before external navigation',()=>{
+ const data=new Map(),f=fixture(false,data);f.api.state.step=1;f.api.state.profile={name:'Owner',email:'owner@example.com'};f.api.render();
+ assert.match(f.element('wizard-content').innerHTML,/id="open-google-settings"/);
+ const target={closest:selector=>selector==='#open-google-settings, #reopen-google-settings'?{}:null};
+ for(const handler of f.documentListeners.filter(h=>h.type==='click'))handler.fn({target});
+ assert.equal(f.api.state.apiSettingsOpened,true);
+ assert.equal(model.readSetupProgress(f.context.sessionStorage).apiSettingsOpened,true);
+ const reloaded=fixture(false,data);assert.equal(reloaded.api.state.step,1);assert.equal(reloaded.api.state.apiSettingsOpened,true);
 });
