@@ -1,8 +1,18 @@
-import { today, money, taskReminderDate, actionableTasks, dashboardMetrics, validDate, defaultSelection, selectedAppointments, total, phoneForWhatsApp, displayDate, paymentMessage, applyIssuedDocument } from './domain.js?v=onboarding-pilot';
+import { today, money, taskReminderDate, actionableTasks, dashboardMetrics, validDate, defaultSelection, selectedAppointments, total, phoneForWhatsApp, displayDate, paymentMessage, applyIssuedDocument, clinicBackendFromHash } from './domain.js?v=onboarding-pilot';
 
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const demo = new URLSearchParams(location.search).get('demo') === '1';
+const linkedBackend = clinicBackendFromHash(location.hash);
+if (!demo && linkedBackend) {
+  if (localStorage.getItem('APPS_SCRIPT_URL') !== linkedBackend) {
+    sessionStorage.removeItem('THERAPAY_ACCESS_TOKEN');
+    localStorage.removeItem('THERAPAY_ACCESS_TOKEN');
+    sessionStorage.removeItem('THERAPAY_ATTEMPT');
+    localStorage.removeItem('THERAPAY_SIGNATURE');
+  }
+  localStorage.setItem('APPS_SCRIPT_URL', linkedBackend);
+}
 const state = { patients:[], appointments:[], tasks:[], clinicSettings:{}, supportsTasks:false, tasksError:'', taskEdit:null, savingTaskId:null, patientId:'', month:today().slice(0,7), appointmentsPatient:'ALL', appointmentsMonth:'ALL', documentsPatient:'ALL', documentsMonth:'ALL', selected:new Set(), view:'dashboard', connected:false, loaded:false, loading:false, refreshFailed:false, environment:'sandbox', morningConfigured:false, emailDelivery:false, optionalEmailDelivery:false, recipient:null, editing:{}, supportsEditing:false, busy:false };
 let attempt = readAttempt();
 function readAttempt() { try { return JSON.parse(sessionStorage.getItem('THERAPAY_ATTEMPT') || 'null'); } catch { return null; } }
@@ -416,4 +426,4 @@ if(demo){
   state.appointments.push({id:'APP-DEMO-06',patientId:'PAT-DEMO-2',clientName:'אורי גפן',date:before+'-15',amount:400,isPaid:true,docNumber:'DEMO-1001',pdfUrl:''});
   state.tasks=[{id:'TASK-DEMO-1',text:'להכין סיכום חודשי',dueDate:today(),remindDays:0,completed:false,revision:1},{id:'TASK-DEMO-2',text:'לעדכן את פרטי הקליניקה',dueDate:'',remindDays:1,completed:false,revision:1}];
   resetSelection();render();setAppLoading(false);
-}else{render();if(apiUrl()&&accessToken())load().catch(error=>{openDialog('settings');$('settings-result').textContent=error.message;});else{if(new URLSearchParams(location.search).get('existing')==='1'||typeof location.assign!=='function'){openDialog('settings');setAppLoading(false);}else location.assign('./onboarding.html');}}
+}else{render();if(apiUrl()&&accessToken())load().catch(error=>{openDialog('settings');$('settings-result').textContent=error.message;});else{if(linkedBackend||new URLSearchParams(location.search).get('existing')==='1'||typeof location.assign!=='function'){openDialog('settings');setAppLoading(false);if(linkedBackend)$('settings-result').textContent='הקליניקה זוהתה. הזינו את סיסמת הקליניקה שבחרתם בהקמה.';}else location.assign('./onboarding.html');}}

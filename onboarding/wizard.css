@@ -5,3 +5,4 @@
 .wizard-navigation #wizard-api-settings{flex:1;text-align:center}
 
 .client-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:12px 0}.client-pages button{min-height:44px}
+.clinic-link-field{text-align:right;margin-top:24px}.clinic-link-field input{width:100%;min-width:0;font-size:13px}.wizard-success .button{display:block;overflow-wrap:anywhere}.wizard-success .wizard-small{line-height:1.8;overflow-wrap:anywhere}

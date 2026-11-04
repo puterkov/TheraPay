@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as model from '../onboarding/model.js';
+import {clinicContinuationUrl} from '../domain.js';
 import {SAMPLE_CLIENTS} from '../onboarding/demo.js';
 const source=fs.readFileSync(new URL('../onboarding/wizard.js',import.meta.url),'utf8').replace(/^import[^\n]*\n/gm,'');
 function fixture(demo=true){
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',innerHTML:'',elements:{},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},scrollIntoView(){}});return elements.get(id);};
- const context={...model,SAMPLE_CLIENTS,upgradePasswordPolicy:async()=>({updated:false}),config:{},URLSearchParams,TextDecoder,Uint8Array,console,location:{search:demo?'?demo=1':'',protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener(){}},setTimeout,clearTimeout};
+ const context={...model,clinicContinuationUrl,SAMPLE_CLIENTS,upgradePasswordPolicy:async()=>({updated:false}),config:{},URL,URLSearchParams,TextDecoder,Uint8Array,console,location:{href:'https://therapay-start.vercel.app/onboarding.html',search:demo?'?demo=1':'',protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener(){}},setTimeout,clearTimeout};
  vm.createContext(context);vm.runInContext(source+'\nglobalThis.api={state,render,work,next};',context);
  return {context,api:context.api,element,run:code=>vm.runInContext(code,context)};
 }
@@ -90,4 +91,30 @@ test('large client list renders only ten rows while selection counts and search 
  f.api.render();assert.equal((f.element('client-picker').innerHTML.match(/<article/g)||[]).length,10);assert.match(f.element('client-picker').innerHTML,/עמוד 1 מתוך 125/);assert.equal(f.element('import-count').textContent,'מטופל אחד נבחר');
  f.api.state.clientsPage=1;f.api.render();assert.match(f.element('client-picker').innerHTML,/data-client-id="M10"/);assert.ok(!f.element('client-picker').innerHTML.includes('data-client-id="M0"'));
  f.api.state.search='Client 999';f.api.render();assert.equal((f.element('client-picker').innerHTML.match(/<article/g)||[]).length,1);assert.match(f.element('client-picker').innerHTML,/data-client-id="M999" checked/);
+});
+
+test('completed setup shows one permanent clinic URL and never exposes credentials',()=>{
+ const f=fixture(false);Object.assign(f.api.state,{finished:true,resources:{backendUrl:'https://script.google.com/macros/s/CLINIC_A/exec'},profile:{email:'owner@example.com'},activeToken:'private-password',morning:{secret:'private-morning-secret'}});
+ f.api.render();const html=f.element('wizard-content').innerHTML;
+ assert.match(html,/https:\/\/therapay-start.vercel.app\/#clinic=CLINIC_A/);
+ assert.ok(html.includes('copy-clinic-link'));assert.ok(html.includes('owner@example.com'));
+ assert.ok(!html.includes('private-password'));assert.ok(!html.includes('private-morning-secret'));
+ assert.equal(f.element('wizard-next').hidden,true);assert.equal(f.element('wizard-count').textContent,'ההקמה הושלמה');
+});
+
+test('failed final save cannot show a successful setup or a continuation link',async()=>{
+ const f=fixture(false);Object.assign(f.api.state,{profile:{name:'Owner',email:'owner@example.com'},clinic:{clinicName:'Clinic',password:'Password1!',passwordConfirm:'Password1!',defaultRate:350},resources:{backendUrl:'https://script.google.com/macros/s/CLINIC_A/exec'},clients:[],activeToken:'private'});
+ f.context.clinicRequest=async(url,action)=>{if(action==='completeOnboarding')throw Error('Save failed');return {success:true};};
+ await assert.rejects(f.run('finish()'),/Save failed/);
+ assert.equal(f.api.state.finished,false);assert.ok(!f.element('wizard-content').innerHTML.includes('clinic-continuation-link'));
+});
+
+test('completed existing clinic gets the same permanent link after password verification',async()=>{
+ const f=fixture(false);f.api.state.resources={backendUrl:'https://script.google.com/macros/s/EXISTING/exec'};f.api.state.profile.email='owner@example.com';
+ f.element('wizard-form').elements.existingPassword={value:'Password1!'};
+ const saved=new Map();f.context.localStorage={setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};f.context.sessionStorage=f.context.localStorage;
+ f.context.clinicRequest=async()=>({clinicSettings:{onboardingComplete:true,clinicName:'Existing'}});
+ await f.run('resumeClinic()');assert.equal(f.api.state.finished,true);
+ assert.match(f.element('wizard-content').innerHTML,/#clinic=EXISTING/);
+ assert.equal(f.api.state.clinic.password,'');
 });

@@ -6,7 +6,7 @@ import * as domain from '../domain.js';
 
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const source=fs.readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
-function fixture(){
+function fixture({hash='',savedBackend='',savedToken='',skipConnectionCredentials=false}={}){
   class Element{
     constructor(){this.textContent='';this.hidden=false;this.disabled=false;this.value='';this.dataset={};this.listeners={};this.elements={};this.classList={toggle(){}};}
     addEventListener(type,fn){this.listeners[type]=fn;}
@@ -18,11 +18,13 @@ function fixture(){
   for(const id of ['appointment-form','pay-form','settings-form','patient-form','task-form'])for(const key of ['patientId','paymentDate','paymentMethod','amount','url','accessToken','signature','rememberAccess','date','name','phone','rate','status','text','dueDate','remindDays'])elements[id].elements[key]=new Element();
   const storage=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};};
   const sessionStorage=storage();const localStorage=storage();const queue=[];const calls=[];
-  const context={...domain,console,URL,URLSearchParams,AbortController,Intl,Date,crypto,setTimeout,clearTimeout,sessionStorage,localStorage,location:{search:''},window:{scrollTo(){}},FormData:class{constructor(form){this.form=form;}*[Symbol.iterator](){const keys=this.form===elements['patient-form']?['name','phone','rate','status','text','dueDate','remindDays']:['patientId','date','amount'];for(const key of keys)yield [key,this.form.elements[key].value];}},
+  if(savedBackend)localStorage.setItem('APPS_SCRIPT_URL',savedBackend);
+  if(savedToken){localStorage.setItem('THERAPAY_ACCESS_TOKEN',savedToken);sessionStorage.setItem('THERAPAY_ACCESS_TOKEN',savedToken);sessionStorage.setItem('THERAPAY_ATTEMPT','{"id":"old-clinic"}');}
+  const context={...domain,console,URL,URLSearchParams,AbortController,Intl,Date,crypto,setTimeout,clearTimeout,sessionStorage,localStorage,location:{search:'',hash},window:{scrollTo(){}},FormData:class{constructor(form){this.form=form;}*[Symbol.iterator](){const keys=this.form===elements['patient-form']?['name','phone','rate','status','text','dueDate','remindDays']:['patientId','date','amount'];for(const key of keys)yield [key,this.form.elements[key].value];}},
     document:{getElementById:id=>{if(!elements[id])throw Error('Missing element '+id);return elements[id];},addEventListener(){},querySelectorAll:selector=>selector==='dialog'?['patient','appointment','message','pay','appointment-details'].map(id=>elements[id]):selector==='.view'?['dashboard','patients','appointments','collection','documents','settings','tasks'].map(id=>Object.assign(elements[id],{id})):[],createTextNode:text=>({textContent:text}),createElement:()=>new Element()},
     fetch:async(url,options)=>{calls.push(JSON.parse(options.body));const result=await queue.shift();if(result instanceof Error)throw result;if(!result)throw Error('Unexpected request');return {ok:true,json:async()=>result};}
   };
-  vm.createContext(context);vm.runInContext(source,context);sessionStorage.setItem('THERAPAY_ACCESS_TOKEN','fixture-access');localStorage.setItem('APPS_SCRIPT_URL','https://script.google.com/macros/s/TEST_BACKEND/exec');
+  vm.createContext(context);vm.runInContext(source,context);if(!skipConnectionCredentials){sessionStorage.setItem('THERAPAY_ACCESS_TOKEN','fixture-access');localStorage.setItem('APPS_SCRIPT_URL','https://script.google.com/macros/s/TEST_BACKEND/exec');}
   const data={success:true,apiVersion:2,environment:'sandbox',morningConfigured:true,supportsEmailDelivery:true,supportsOptionalEmailDelivery:true,supportsEditing:true,patients:[{id:'p1',name:'בדיקה',phone:'0541234567',rate:350,status:'פעיל'}],appointments:[{id:'a1',patientId:'p1',clientName:'בדיקה',date:'2020-01-01',amount:350,isPaid:false},{id:'a2',patientId:'p1',clientName:'בדיקה',date:'2020-01-02',amount:350,isPaid:false}]};
   const run=code=>vm.runInContext(code,context);
   return {context,sessionStorage,localStorage,elements,queue,calls,data,run,async connect(){queue.push(structuredClone(data));await run('load()');}};
@@ -32,6 +34,24 @@ test('connection fields live only in a settings page, not in the dashboard or a 
   assert.ok(settings.includes('id="settings-form"'));assert.ok(settings.includes('name="accessToken"'));
   assert.ok(!html.replace(settings,'').includes('name="accessToken"'));
   assert.ok(!html.includes('<dialog id="settings"'));
+});
+
+test('clinic link on a new device fills the backend and asks only for the clinic password',()=>{
+ const f=fixture({hash:'#clinic=LINKED_CLINIC',skipConnectionCredentials:true});
+ assert.equal(f.localStorage.getItem('APPS_SCRIPT_URL'),'https://script.google.com/macros/s/LINKED_CLINIC/exec');
+ assert.equal(f.run('state.view'),'settings');
+ assert.equal(f.elements['settings-form'].elements.url.value,'https://script.google.com/macros/s/LINKED_CLINIC/exec');
+ assert.match(f.elements['settings-result'].textContent,/סיסמת הקליניקה/);
+ assert.equal(f.calls.length,0);
+});
+
+test('opening another clinic link clears credentials and pending issuance from the previous clinic',()=>{
+ const f=fixture({hash:'#clinic=NEW_CLINIC',savedBackend:'https://script.google.com/macros/s/OLD_CLINIC/exec',savedToken:'old-secret',skipConnectionCredentials:true});
+ assert.equal(f.localStorage.getItem('APPS_SCRIPT_URL'),'https://script.google.com/macros/s/NEW_CLINIC/exec');
+ assert.equal(f.localStorage.getItem('THERAPAY_ACCESS_TOKEN'),null);
+ assert.equal(f.sessionStorage.getItem('THERAPAY_ACCESS_TOKEN'),null);
+ assert.equal(f.sessionStorage.getItem('THERAPAY_ATTEMPT'),null);
+ assert.equal(f.calls.length,0);
 });
 test('temporary refresh failure preserves the authenticated connection and loaded appointments',async()=>{
   const f=fixture();await f.connect();f.queue.push(new TypeError('network unavailable'));

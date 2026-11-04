@@ -47,6 +47,18 @@ export function phoneForWhatsApp(value) {
   if (/^972[2-9]\d{7,8}$/.test(digits)) return digits;
   throw new Error('מספר הטלפון חסר או אינו תקין. יש לעדכן את הטלפון בגיליון.');
 }
+export function clinicBackendFromHash(hash) {
+  const id = new URLSearchParams(String(hash || '').replace(/^#/, '')).get('clinic');
+  return id && /^[A-Za-z0-9_-]+$/.test(id) ? 'https://script.google.com/macros/s/' + id + '/exec' : '';
+}
+export function clinicContinuationUrl(pageUrl, backendUrl) {
+  const match = /^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]+)\/exec$/.exec(backendUrl);
+  if (!match) throw new Error('לא התקבל קישור תקין לקליניקה.');
+  const url = new URL('./', pageUrl);
+  url.search = '';
+  url.hash = 'clinic=' + match[1];
+  return url.href;
+}
 export const displayDate = date => validDate(date) ? new Intl.DateTimeFormat('he-IL', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' }).format(new Date(date)) : 'תאריך חסר';
 export function paymentMessage(patient, appointments, signature = '', template = '') {
   const months = [...new Set(appointments.map(a => a.date.slice(0,7)))].sort().map(m => new Intl.DateTimeFormat('he-IL', {month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(m+'-01')));

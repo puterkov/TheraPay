@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultSelection,selectedAppointments,total,taskReminderDate,actionableTasks,dashboardMetrics,phoneForWhatsApp,paymentMessage,today,validDate} from '../domain.js';
+import {clinicContinuationUrl,clinicBackendFromHash} from '../domain.js';
+test('permanent clinic link identifies its backend without carrying credentials or setup query',()=>{
+ const url=clinicContinuationUrl('https://therapay-start.vercel.app/onboarding.html?demo=1#private','https://script.google.com/macros/s/CLINIC_A/exec');
+ assert.equal(url,'https://therapay-start.vercel.app/#clinic=CLINIC_A');
+ assert.equal(clinicBackendFromHash(new URL(url).hash),'https://script.google.com/macros/s/CLINIC_A/exec');
+ for(const endpoint of ['https://attacker.example/exec','javascript:alert(1)','https://script.google.com/macros/s/A/exec?token=secret'])assert.throws(()=>clinicContinuationUrl('https://therapay-start.vercel.app/onboarding.html',endpoint));
+ for(const hash of ['', '#clinic=https://attacker.example','#clinic=A%2F..%2Fother'])assert.equal(clinicBackendFromHash(hash),'');
+});
 const apps=[{id:'old',patientId:'p1',date:'2026-09-15',amount:350,isPaid:false},{id:'now',patientId:'p1',date:'2026-10-01',amount:400,isPaid:false},{id:'paid',patientId:'p1',date:'2026-08-01',amount:350,isPaid:true},{id:'other',patientId:'p2',date:'2026-09-15',amount:350,isPaid:false},{id:'bad',patientId:'p1',date:'broken',amount:350,isPaid:false}];
 test('October selects only prior unpaid appointments for this patient',()=>assert.deepEqual([...defaultSelection(apps,'p1','2026-10')],['old']));
 test('selection cannot include another patient or paid appointments',()=>{const list=selectedAppointments(apps,new Set(['old','now','paid','other']),'p1');assert.equal(total(list),750);assert.equal(list.length,2);});
