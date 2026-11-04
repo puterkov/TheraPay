@@ -6,11 +6,11 @@ import * as model from '../onboarding/model.js';
 import {clinicContinuationUrl} from '../domain.js';
 import {SAMPLE_CLIENTS} from '../onboarding/demo.js';
 const source=fs.readFileSync(new URL('../onboarding/wizard.js',import.meta.url),'utf8').replace(/^import[^\n]*\n/gm,'');
-function fixture(demo=true,sessionData=new Map()){
+function fixture(demo=true,sessionData=new Map(),search=''){
  const documentListeners=[];
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',innerHTML:'',elements:{},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},scrollIntoView(){}});return elements.get(id);};
  const sessionStorage={getItem:k=>sessionData.get(k)||null,setItem:(k,v)=>sessionData.set(k,v),removeItem:k=>sessionData.delete(k)};
- const context={...model,clinicContinuationUrl,SAMPLE_CLIENTS,sessionStorage,localStorage:{getItem:()=>null},upgradePasswordPolicy:async()=>({updated:false}),config:{},URL,URLSearchParams,TextDecoder,Uint8Array,console,location:{href:'https://therapay-start.vercel.app/onboarding.html',search:demo?'?demo=1':'',protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener:(type,fn)=>documentListeners.push({type,fn})},setTimeout,clearTimeout};
+ const context={...model,clinicContinuationUrl,SAMPLE_CLIENTS,sessionStorage,localStorage:{getItem:()=>null},upgradePasswordPolicy:async()=>({updated:false}),config:{},URL,URLSearchParams,TextDecoder,Uint8Array,console,location:{href:'https://therapay-start.vercel.app/onboarding.html',search:demo?'?demo=1':search,protocol:'http:'},window:{scrollTo(){}},document:{getElementById:element,addEventListener:(type,fn)=>documentListeners.push({type,fn})},setTimeout,clearTimeout};
  vm.createContext(context);vm.runInContext(source+'\nglobalThis.api={state,render,work,next};',context);
  return {context,api:context.api,element,documentListeners,run:code=>vm.runInContext(code,context)};
 }
@@ -124,7 +124,7 @@ test('completed existing clinic gets the same permanent link after password veri
 test('reload after Google settings resumes stage two with safe fields and fresh identity verification',async()=>{
  const sessionData=new Map(),storage={setItem:(k,v)=>sessionData.set(k,v)};
  model.saveSetupProgress(storage,{step:2,profile:{name:'Owner',email:'owner@example.com'},clinic:{clinicName:'Existing setup',defaultRate:420,password:'Never saved'},morning:{environment:'sandbox',secret:'Never saved'},apiSettingsOpened:true});
- const f=fixture(false,sessionData);f.run('mountGoogleIdentity=async()=>{}');
+ const f=fixture(false,sessionData,'?environment=sandbox');f.run('mountGoogleIdentity=async()=>{}');
  assert.equal(f.api.state.step,1);assert.equal(f.api.state.recovering,true);assert.equal(f.api.state.clinic.clinicName,'Existing setup');assert.equal(f.api.state.clinic.defaultRate,420);assert.equal(f.api.state.morning.environment,'sandbox');
  assert.equal(f.api.state.clinic.password,'');assert.equal(f.api.state.googleToken,'');assert.equal(f.api.state.morning.secret,'');
  assert.match(f.element('wizard-content').innerHTML,/ממשיכים את ההקמה הקודמת/);assert.equal(f.element('wizard-next').hidden,true);
@@ -148,4 +148,26 @@ test('visible Google settings link checkpoints its visit before external navigat
  assert.equal(f.api.state.apiSettingsOpened,true);
  assert.equal(model.readSetupProgress(f.context.sessionStorage).apiSettingsOpened,true);
  const reloaded=fixture(false,data);assert.equal(reloaded.api.state.step,1);assert.equal(reloaded.api.state.apiSettingsOpened,true);
+});
+
+test('therapist onboarding hides test controls and sends production to Morning initialization',async()=>{
+ const f=fixture(false);f.api.state.step=3;f.api.state.clinic={clinicName:'Real clinic',password:'Password1!',passwordConfirm:'Password1!',defaultRate:350};
+ f.api.render();const html=f.element('wizard-content').innerHTML;
+ assert.equal(f.element('setup-environment-label').hidden,true);assert.ok(!html.includes('name="environment"'));assert.ok(!html.includes('חשבון בדיקות'));assert.match(html,/חשבון Morning הפעיל/);
+ f.element('wizard-form').elements={morningKey:{value:'key'},morningSecret:{value:'secret'},environment:{value:'sandbox'}};
+ let payload;f.context.clinicRequest=async(url,action,value)=>{assert.equal(action,'initializeClinic');payload=value;return {success:true};};
+ await f.run('testMorning()');assert.equal(payload.environment,'production');
+});
+
+test('explicit sandbox link retains testing controls and cannot overwrite the real flow through a saved checkpoint',()=>{
+ const f=fixture(false,new Map(),'?environment=sandbox');f.api.state.step=3;f.api.render();
+ assert.equal(f.element('setup-environment-label').hidden,false);assert.match(f.element('wizard-content').innerHTML,/חשבון בדיקות/);
+ const data=new Map();model.saveSetupProgress({setItem:(k,v)=>data.set(k,v)},{step:2,profile:{name:'Test owner',email:'test@example.com'},morning:{environment:'sandbox'},clinic:{clinicName:'Sandbox clinic',defaultRate:350}});
+ const real=fixture(false,data,'?environment=production');assert.equal(real.api.state.step,0);assert.equal(real.api.state.morning.environment,'production');assert.equal(real.api.state.profile.email,'');
+});
+
+test('real setup refuses an existing sandbox clinic without changing its saved connection',async()=>{
+ const f=fixture(false,new Map(),'?environment=production');f.api.state.resources={backendUrl:'https://script.google.com/macros/s/SANDBOX/exec'};
+ f.element('wizard-form').elements.existingPassword={value:'Password1!'};f.context.clinicRequest=async()=>({environment:'sandbox',clinicSettings:{onboardingComplete:true}});
+ await assert.rejects(f.run('resumeClinic()'),/הקליניקה הקיימת מחוברת/);assert.equal(f.api.state.finished,false);assert.equal(f.api.state.morning.environment,'production');
 });
