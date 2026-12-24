@@ -125,3 +125,42 @@ test('owner activation verifies the published files and preserves unpublished ed
  assert.equal(version,2);
  assert.deepEqual(versions[2],preferenceFiles(original,resources));
 });
+test('sandbox settings directory restores login controls on exit and saves payment signature separately',t=>{
+ const controller=new AbortController(),nodes={},events={},store=new Map(),restored=[];
+ const $=id=>nodes[id]??={id,elements:{},classList:{toggle(){}},append(){},prepend(){},
+   before(marker){if(marker.id===undefined)marker.replaceWith=node=>restored.push(node.id);},
+   addEventListener:(type,handler)=>events[id+type]=handler,
+   insertAdjacentHTML:(where,html)=>{nodes[id].innerHTML=where==='afterbegin'?html+nodes[id].innerHTML:nodes[id].innerHTML+html;}};
+ const replace=(k,value)=>{
+   const old=Object.getOwnPropertyDescriptor(globalThis,k);
+   Object.defineProperty(globalThis,k,{configurable:true,value});
+   t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k];});
+ };
+ replace('localStorage',{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)});
+ replace('document',{createComment:()=>({})});
+ $('settings-form').querySelector=()=>$('header');
+ $('settings-form').elements={rememberAccess:{},signature:{},accessToken:{}};
+ $('visit-payment-form').elements.paymentSignature={addEventListener(){}};
+ const inputs=$('visit-config').elements;
+ for(const k of ['hours','duration','gap'])inputs[k]={valueAsNumber:initial[k]};
+ inputs.signature={value:''};
+ initial.days.forEach((d,i)=>{inputs['day'+i]={checked:!!d};if(d)d.forEach((v,j)=>inputs['time'+i+j]={value:v});});
+ initial.templates.forEach((value,i)=>inputs['text'+i]={value});
+ let remember;
+ mountPreferences({$,esc:x=>String(x).replaceAll('<','&lt;'),prefs:initial,clinic:{clinicName:'<img>',defaultRate:350},
+   signal:controller.signal,active:()=>true,configured:true,money:String,setRemember:value=>remember=value,
+   endpoint:'https://example.test',request:()=>assert.fail('unexpected backend call')});
+ const html=$('visit-preferences').innerHTML;
+ assert.equal(html.match(/class="settings-card"/g).length,6);
+ assert.doesNotMatch(html,/<img>/);
+ for(const name of ['profile','schedule','templates','payment','sheet','security'])assert.match(html,new RegExp('id="visit-'+name+'"'));
+ assert.equal($('settings-form').hidden,true);
+ assert.equal($('visit-save').hidden,true);
+ $('visit-schedule').open=true;events['visit-scheduletoggle']();assert.equal($('visit-save').hidden,false);
+ $('visit-payment-form').elements.paymentSignature.value='דנה';events['visit-payment-formsubmit']({preventDefault(){}});
+ assert.equal(store.get('THERAPAY_SIGNATURE'),'דנה');
+ assert.equal(inputs.signature.placeholder,'דנה');
+ $('visit-remember').checked=false;events['visit-rememberchange']();assert.equal(remember,false);
+ controller.abort();assert.equal($('settings-form').hidden,false);
+ assert.deepEqual(restored,['header','connection','refresh','disconnect','settings-result']);
+});

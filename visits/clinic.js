@@ -1,5 +1,5 @@
-import {phoneForWhatsApp} from '../domain.js?v=onboarding-pilot';
-import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js';
+import {phoneForWhatsApp,money} from '../domain.js?v=onboarding-pilot';
+import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js?v=settings2';
 import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js';
 
 // The private patient association stays in this browser. The trial service
@@ -20,7 +20,7 @@ export function visitNumber(value){
     return number;
   }catch{return '';}
 }
-export async function initVisits({$,esc,state,view,today,active,signal,endpoint,request,openSettings}){
+export async function initVisits({$,esc,state,view,today,active,signal,endpoint,request,openSettings,setRemember}){
   const root=$('visits'),prefix='THERAPAY_VISIT_SB1_';
   const listen=(node,event,fn)=>node.addEventListener(event,(...args)=>{if(active())return fn(...args);},{signal});
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -251,7 +251,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
       if(op==='again')reset(o.patient,o.reason);
       if(op==='updates'||op==='archive'){setPage(op);refresh(true);}
       if(op==='refresh')refresh(true);
-      if(op==='prefs'){openSettings();$('visit-schedule').open=true;$('visit-preferences').scrollIntoView({block:'start'});}
+      if(op==='prefs'){openSettings();$('visit-schedule').open=true;$('visit-schedule').scrollIntoView({block:'start'});}
       if(op==='picker')setPage('picker');
       if(op==='reason'){reason=Number(id);picker();}
       if(op==='slot'){toggle(id);picker();}
@@ -288,7 +288,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
   listen(document,'visibilitychange',refreshIfNeeded);
   const timer=setInterval(()=>{if(active()&&!document.hidden&&['dashboard','visits'].includes(state.view)&&offers.some(o=>o.status==='waiting'))refresh();},18000);
   const css=document.createElement('link');
-  css.rel='stylesheet';css.href='./visits/style.css?v=prefs1';document.head.append(css);
+  css.rel='stylesheet';css.href='./visits/style.css?v=settings2';document.head.append(css);
   function shortcuts(){
     for(const edit of document.querySelectorAll('[data-edit-patient]')){
       const id=edit.dataset.editPatient;
@@ -309,6 +309,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     document.querySelectorAll('.visit-patient').forEach(b=>b.remove());
   },{once:true});
   if(request)mountPreferences({$,esc,prefs,endpoint,request,active,signal,remote:state.clinicSettings?.visitPrefs,
+    clinic:state.clinicSettings,configured:state.morningConfigured,money,setRemember,
     storageKey:key('prefs'),signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||'',
     onSave(next){
       if(next.duration!==prefs.duration||next.gap!==prefs.gap||JSON.stringify(next.days)!==JSON.stringify(prefs.days))selected.clear();

@@ -65,3 +65,37 @@
 @media(max-width:520px){#visit-preferences form{padding:12px}#visit-preferences .visit-days>div{grid-template-columns:minmax(62px,1fr) repeat(2,minmax(0,1.16fr))}}
 #visit-preferences details:not([open])>summary:before{content:'▸'}
 #visit-preferences details[open]>summary:before{content:'▾'}
+/* Six sections for the authenticated sandbox, scoped to the visit module. */
+#visit-preferences .dialog-head{flex-direction:row;align-items:center;margin:4px 0 16px}
+#visit-preferences form{margin:0;padding:0;border:0;background:none;min-width:0}
+#visit-preferences .settings-card{margin:0 0 10px;padding:0 16px;border:1px solid var(--line);border-radius:15px;background:var(--surface);scroll-margin-top:10px;min-width:0}
+#visit-preferences .settings-card[open]{border-color:#348d87;padding-bottom:16px}
+#visit-preferences .settings-card>summary{min-height:77px;padding:12px 0;gap:12px;color:#f1f5f9}
+#visit-preferences .settings-card>summary:before{display:none}
+#visit-preferences .settings-card>summary::-webkit-details-marker{display:none}
+#visit-preferences .settings-card>summary:after{content:'';border:solid var(--muted);border-width:0 0 2px 2px;width:7px;height:7px;transform:rotate(45deg);margin-inline-start:auto;flex-shrink:0}
+#visit-preferences .settings-card[open]>summary:after{transform:rotate(-45deg)}
+#visit-preferences .settings-card[open]>summary{border-bottom:1px solid var(--line);margin-bottom:10px}
+#visit-preferences .settings-card>summary svg{background:#183e45;color:#5eead4;border-radius:12px;flex-shrink:0;width:40px;height:40px;padding:9px}
+#visit-preferences .settings-card>summary span{display:grid;gap:4px;overflow-wrap:anywhere;line-height:1.4;min-width:0}
+#visit-preferences .settings-card small{font-size:13px;color:var(--muted);font-weight:400}
+#visit-preferences .settings-card dl{display:grid;grid-template-columns:auto 1fr;gap:12px;margin:16px 0 6px;font-size:15px}
+#visit-preferences .settings-card dt{color:var(--muted)}
+#visit-preferences .settings-card dd{text-align:end;margin:0;overflow-wrap:anywhere}
+#visit-preferences #visit-save{margin:0 0 12px;padding:0 6px}
+#visit-preferences [role=status]:empty{display:none}
+#visit-preferences #connection{margin:0;background:none;padding:6px 0}
+#visit-preferences #disconnect{color:#ffaaa1;border:1px solid #a96066}
+#visit-preferences #settings-result{margin:8px 0}
+#visit-preferences output{background:#0f172a}
+#visit-preferences .visit-actions button{min-height:44px}
+#visit-preferences .visit-days input[type=time]{direction:ltr}
+@media(max-width:410px){
+  #visit-preferences .settings-card{padding-inline:12px}
+  #visit-preferences .settings-card>summary{gap:9px;min-height:72px}
+  #visit-preferences .settings-card>summary svg{width:34px;height:34px;padding:7px}
+  #visit-preferences .settings-card>summary strong{font-size:15px}
+  #visit-preferences .settings-card small{font-size:12px}
+  #visit-preferences .dialog-head h1{font-size:22px}
+  #visit-preferences .dialog-head button{padding-inline:2px}
+}

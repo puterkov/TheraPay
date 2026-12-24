@@ -1,3 +1,4 @@
+import {settingsCard, mountSettings} from './settings.js?v=settings2';
 import {defaults,labelDate,reasons} from './shared.js';
 
 const titles=[...reasons,'אישור אחרי עדכון היומן'];
@@ -50,7 +51,7 @@ export function messageText(prefs,{index,name,link,slot,signature,hours=prefs.ho
   return banner+'\n'+prefs.templates[index].replace(/\{([^{}]+)\}/g,(_,k)=>Object.hasOwn(vars,k)?vars[k]||'':'').trim();
 }
 
-export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey,active,signal,signature,onSave,back}){
+export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey,active,signal,signature,onSave,back,clinic,configured,money,setRemember}){
   const root=$('visit-preferences');
   const rows=days.map((day,i)=>{
     const range=prefs.days[i];
@@ -58,37 +59,44 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
       [0,1].map(j=>'<input type="time" name="time'+i+j+'" aria-label="'+day+(j?' סיום':' התחלה')+'" value="'+(range?range[j]:j?'17:00':'09:00')+'" '+(range?'':'disabled')+'>').join('')+'</div>';
   }).join('');
   const number=(name,title,min,max)=>'<label>'+title+'<input type="number" inputmode="numeric" min="'+min+'" max="'+max+'" name="'+name+'" value="'+prefs[name]+'"></label>';
-  root.innerHTML='<form id="visit-config" novalidate><h2>תיאום פגישות</h2><p class="visit-muted" id="visit-storage"></p>'+
-    '<details id="visit-schedule"><summary>ימי פעילות ומועדי פגישות</summary>'+
+  root.innerHTML='<form id="visit-config" novalidate>'+
+    settingsCard('schedule','ימי פעילות ושעות פגישה','','calendar')+
     '<p class="visit-muted">שעות לפי שעון ישראל. לפני השליחה בוחרים אילו מועדים פנויים ביומן הפיזי.</p>'+
     '<div class="visit-days"><div><span>יום</span><span>התחלה</span><span>סיום</span></div>'+rows+'</div>'+
     '<div class="visit-fields">'+number('duration','משך פגישה בדקות',10,180)+number('gap','הפסקה בדקות',0,180)+number('hours','תוקף הקישור בשעות',1,72)+'</div>'+
     '<p class="visit-muted">אפשר לבחור בין שעה ל־72 שעות. השינוי יחול על קישורים חדשים בלבד.</p></details>'+
-    '<details id="visit-templates"><summary>הודעות WhatsApp</summary>'+
+    settingsCard('templates','תבניות הודעות WhatsApp','שינוי מועד, פגישה נוספת ואישור סופי','message')+
     '<label class="field">חתימה להודעות תיאום<input name="signature" maxlength="100" value="'+esc(prefs.signature)+'" placeholder="'+esc(signature||'שם המטפלת')+'"></label>'+
     titles.map((title,i)=>'<details><summary>'+title+'</summary>'+
       '<textarea aria-label="'+title+'" name="text'+i+'" maxlength="1000">'+esc(prefs.templates[i])+'</textarea>'+
       '<div class="visit-actions">'+['שם',...(i===3?['תאריך','שעה']:['קישור','תוקף']),'חתימה'].map(k=>'<button type="button" class="secondary" data-insert="'+i+'" data-token="{'+k+'}">＋ '+k+'</button>').join('')+'</div>'+
       '<button class="quiet" type="button" data-reset="'+i+'">שחזור נוסח ברירת המחדל</button>'+
       '<p class="visit-muted">תצוגה מקדימה עם פרטים לדוגמה</p><output id="visit-preview-'+i+'"></output></details>').join('')+
-    '</details><div class="visit-actions"><button type="submit">שמירת הגדרות התיאום</button><button type="button" class="secondary" id="visit-back">לתיאום פגישה</button></div>'+
+    '</details><div id="visit-save"><p class="visit-muted" id="visit-storage"></p><div class="visit-actions"><button type="submit">שמירת הגדרות התיאום</button><button type="button" class="secondary" id="visit-back">לתיאום פגישה</button></div>'+
+    '<p id="visit-pref-status" role="status" aria-live="polite"></p></div>'+
     '<details id="visit-connect"><summary>סנכרון עם גיליון הקליניקה</summary>'+
     '<p class="visit-muted">הפעלה חד־פעמית בחשבון Google שבו הוקמה הקליניקה. האישור יעדכן את הסקריפט הפרטי של קליניקת הבדיקה ויוסיף לשונית הגדרות בגיליון בשמירה הראשונה. ההגדרות ייטענו במכשירים אחרים בכניסה או ברענון.</p>'+
     '<button type="button" id="visit-enable" class="secondary" disabled>הפעלה ושמירה דרך Google</button></details>'+
-    '<p id="visit-pref-status" role="status" aria-live="polite"></p></form>';
-  const connection=$('settings-form');
-  const header=connection.querySelector?.('.dialog-head');
-  if(header){
-    root.before(header);
-    signal.addEventListener('abort',()=>connection.prepend(header),{once:true});
+    '</form>';
+  let directory;
+  if(clinic){
+    directory=mountSettings({$,esc,clinic,configured,money,endpoint,signal,active,setRemember,signatureChanged:value=>{
+      signature=value||clinic.clinicName||'';
+      f.signature.placeholder=signature||'שם המטפלת';
+      preview();
+    }});
   }
   root.hidden=false;
   const form=$('visit-config'),f=form.elements,enable=$('visit-enable'),status=$('visit-pref-status');
   let working=false,dirty=false,activate;
-  const report=(text,error=false)=>{status.textContent=text;status.classList.toggle('error',error);};
+  const report=(text,error=false)=>{
+    status.textContent=text;status.classList.toggle('error',error);
+    directory?.status(text,error,dirty);
+  };
   function storage(){
     $('visit-connect').hidden=!!remote;
-    $('visit-storage').textContent=remote?.error?'טעינת הגדרות התיאום נכשלה. יש לרענן לפני שמירה.':remote?'שמירה בגיליון הפרטי של הקליניקה':'השמירה במכשיר הזה בלבד. אפשר להפעיל סנכרון למטה.';
+    directory?.update(prefs,remote);
+    $('visit-storage').textContent=remote?.error?'טעינת הגדרות התיאום נכשלה. יש לרענן לפני שמירה.':remote?'שמירה בגיליון הפרטי של הקליניקה':'השמירה במכשיר הזה בלבד. אפשר להפעיל סנכרון ב״חיבור לגיליון״.';
   }
   function collect(){
     return {duration:f.duration.valueAsNumber,gap:f.gap.valueAsNumber,hours:f.hours.valueAsNumber,
@@ -121,13 +129,13 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
       remote=data.visitPrefs;
     }
     try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{if(!remote)throw Error('השמירה במכשיר נכשלה. בדקו שיש מקום פנוי.');}
-    dirty=false;onSave(next);storage();report(remote?'הגדרות התיאום נשמרו בגיליון ✓':'הגדרות התיאום נשמרו במכשיר ✓');
+    prefs=next;dirty=false;onSave(next);storage();report(remote?'הגדרות התיאום נשמרו בגיליון ✓':'הגדרות התיאום נשמרו במכשיר ✓');
   }
   async function run(fn){
     if(working||!active())return;
-    working=true;form.inert=true;report('שומר…');
+    working=true;form.inert=true;directory?.setBusy(true);report('שומר…');
     try{await fn();}catch(err){if(active())report(err.message,true);}
-    finally{working=false;form.inert=false;}
+    finally{working=false;form.inert=false;if(active())directory?.setBusy(false);}
   }
   form.addEventListener('submit',e=>{e.preventDefault();run(()=>save(validatePreferences(collect())));},{signal});
   $('visit-back').addEventListener('click',()=>{if(dirty)report('שמרו את השינויים לפני המעבר לתיאום.',true);else back();},{signal});

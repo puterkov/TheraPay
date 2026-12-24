@@ -91,9 +91,9 @@ async function mountVisitSession(endpoint){
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint));
     const tag=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
     if(!active()||tag!=='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881')return;
-    const {initVisits}=await import('./visits/clinic.js?v=prefs1');
+    const {initVisits}=await import('./visits/clinic.js?v=settings2');
     if(!active())return;
-    await initVisits({$,esc,state,view,today,active,signal:session.signal,endpoint,request:(...args)=>api(...args),openSettings:()=>openDialog('settings')});
+    await initVisits({$,esc,state,view,today,active,signal:session.signal,endpoint,request:(...args)=>api(...args),openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
   }catch{
     if(active())notice('טעינת תיאום הפגישות בסנדבוקס נכשלה. נסו לרענן את הדף.',true);
   }
