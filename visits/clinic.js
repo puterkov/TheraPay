@@ -38,7 +38,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   const attach=rows=>rows.map(o=>({...o,patient:localPatient(o)?.id}));
   let patientId=people[0].id,reason=0,start=today(),selected=new Set(),offers=[],busy=false,loading=false,epoch=0;
   let page='picker',currentId='',draft='',lastRequest=null;
-  const labels={waiting:'ממתינה לתשובה',selected:'ממתין לעדכון ביומן',logged:'ממתין לשליחת אישור',confirmed:'אושר',declined:'אין מועד מתאים',expired:'פג תוקף',cancelled:'בוטל'};
+  const labels={waiting:'ממתינה לתשובה',selected:'ממתין לעדכון ביומן',logged:'עודכן ביומן',confirmed:'סומן כנשלח',declined:'אין מועד מתאים',expired:'פג תוקף',cancelled:'בוטל'};
   const button=(cmd,text,style='secondary',props='')=>'<button type="button" data-visit="'+cmd+'" class="'+style+'" '+props+'>'+text+'</button>';
   const dateTime=t=>new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
   const short=d=>d.slice(5,10).split('-').reverse().join('/');
@@ -49,8 +49,10 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     const box=$('visit-status');box.textContent=s;box.hidden=!s;box.classList.toggle('error',err);
   };
   const body=$('visit-body');
+  const archived=o=>['logged','confirmed','expired','cancelled'].includes(o.status);
+  const confirmation=o=>'בדיקת TheraPay · אישור לדוגמה בלבד\nשלום, הפגישה נקבעה ל'+labelSlot(o.answer)+'. נתראה!';
   function tools(){
-    const n=offers.filter(o=>['declined','selected','logged'].includes(o.status)).length;
+    const n=offers.filter(o=>['declined','selected'].includes(o.status)).length;
     const buttons=button('new','תיאום פגישה','')+button('updates','עדכונים'+(n?' ('+n+')':''));
     $('visit-tools').innerHTML=buttons;
     $('visit-home').innerHTML=buttons;
@@ -102,12 +104,12 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     const number=person(o.patient)?.number;
     const recipient=number
       ? '<p class="visit-muted">ההודעה תיפתח ב־WhatsApp למספר <bdi dir="ltr">+'+number+'</bdi>. השליחה ידנית.</p>'
-      : '<p class="notice error" role="alert">אין מספר טלפון תקין למטופל הזה. יש לעדכן את המספר בכרטיס המטופל ולפתוח שוב את ההודעה מעדכונים.</p>';
+      : '<p class="notice error" role="alert">אין מספר טלפון תקין למטופל הזה. יש לעדכן את המספר בכרטיס המטופל ולפתוח שוב את ההודעה.</p>';
     const final=o.status==='logged';
     const token=localStorage.getItem(key(o.id));
     if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
     const link=final?'':url(token);
-    if(!draft)draft=final?'בדיקת TheraPay · אישור לדוגמה בלבד\nשלום, הפגישה נקבעה ל'+labelSlot(o.answer)+'. נתראה!':appointmentText(o.reason,link);
+    if(!draft)draft=final?confirmation(o):appointmentText(o.reason,link);
     const open=number
       ? '<a id="visit-wa" data-number="'+number+'" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(number,draft))+'">פתיחה ב־WhatsApp ↗</a>'
       : '<button type="button" disabled>פתיחה ב־WhatsApp</button>';
@@ -117,28 +119,34 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
       '<div class="visit-actions">'+open+
       (final?button('confirm:'+o.id,'שלחתי את האישור'):'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer" class="button secondary">פתיחה כמטופל ↗</a>'+button('copy','העתקת הקישור'))+'</div>'+
       (final?'':'<label class="field">קישור אישי · עד '+dateTime(o.until)+'<input readonly dir="ltr" id="visit-url" value="'+esc(link)+'"></label>')+
-      button('updates','לעדכונים ←','quiet')+'</div>';
+      (final?button('archive','לארכיון ←','quiet'):button('updates','לעדכונים ←','quiet'))+'</div>';
   }
   function updates(){
-    const rows=offers.map(o=>{
-      const status=o.status,closed=['expired','confirmed','cancelled'].includes(status);
+    const inArchive=page==='archive';
+    const rows=offers.filter(o=>archived(o)===inArchive).map(o=>{
+      const status=o.status,closed=archived(o);
       const ops=[];
       if(status==='waiting'&&localStorage.getItem(key(o.id)))ops.push(button('message:'+o.id,'הודעה וקישור',''));
       if(status==='selected')ops.push(button('log:'+o.id,'עדכנתי ביומן',''));
-      if(status==='logged')ops.push(button('message:'+o.id,'הכנת אישור ב־WhatsApp',''));
+      if(status==='logged')ops.push(button('message:'+o.id,'פתיחת האישור',''),button('confirm:'+o.id,'שלחתי את האישור','quiet'));
       if(status==='waiting'||status==='selected')ops.push(button('cancel:'+o.id,'ביטול ההצעה','quiet'));
       if((status==='declined'||closed)&&person(o.patient))ops.push(button('again:'+o.id,'הצעה חדשה','secondary'));
       const heading=o.answer&&o.answer!=='none'?labelSlot(o.answer):status==='declined'?'אף מועד לא מתאים':o.slots.map(s=>short(s)+' בשעה '+s.slice(11)).join(' · ');
-      const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.') :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
+      const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.')+' לאחר העדכון ייפתח WhatsApp לשליחת האישור.' :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
       return '<article class="panel visit-item '+(closed?'closed':'')+'"><div class="visit-wrap"><h2>'+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2><span class="chip '+(closed?'closed':'')+'">'+labels[status]+'</span></div><span class="visit-muted">'+reasons[o.reason]+' · '+dateTime(o.created)+'</span><div class="chosen">'+esc(heading)+'</div><div class="visit-muted">'+detail+'</div><div class="visit-actions">'+ops.join('')+'</div></article>';
     }).join('');
-    body.innerHTML='<div class="visit-wrap"><h2>עדכונים לתיאום פגישות</h2>'+button('refresh','רענון','quiet')+'</div><div class="visit-muted">הבחירה ממתינה לאישור שלך. לא נרשמים טיפול או חיוב במערכת.</div>'+(rows||'<p>עדיין אין הצעות. בחרו מטופל והציעו מועדים.</p>');
+    const heading=inArchive?'ארכיון תיאומי פגישות':'עדכונים לתיאום פגישות';
+    const details=inArchive?'בסנדבוקס ההצעות נשמרות שבעה ימים ממועד יצירתן.':'עדכון היומן אינו יוצר חיוב או רישום טיפול.';
+    const empty=inArchive?'אין תיאומים בארכיון.':'אין עדכונים פתוחים.';
+    body.innerHTML='<div class="visit-wrap"><h2>'+heading+'</h2><div class="visit-actions">'+
+      (inArchive?button('updates','חזרה לעדכונים'):button('archive','ארכיון'))+button('refresh','רענון','quiet')+
+      '</div></div><div class="visit-muted">'+details+'</div>'+(rows||'<p>'+empty+'</p>');
   }
   function draw(){
     tools();
     if(page==='picker')picker();
     if(page==='hours')hours();
-    if(page==='updates')updates();
+    if(page==='updates'||page==='archive')updates();
     if(page==='compose')compose(offers.find(o=>o.id===currentId));
   }
   let refreshQueued=false;
@@ -158,7 +166,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
       const changed=JSON.stringify(offers)!==JSON.stringify(data.offers);
       offers=data.offers;tools();
       if(manual)note('העדכונים רועננו');
-      if((changed||manual)&&page==='updates')updates();
+      if((changed||manual)&&['updates','archive'].includes(page))updates();
       if(changed&&page==='picker'&&!root.querySelector('details[open]'))picker();
       if(changed&&page==='compose'&&state.view==='visits'&&['selected','declined','expired','cancelled'].includes(offers.find(o=>o.id===currentId)?.status))setPage('updates');
     }catch(err){if(active()&&version===epoch)note(err.message,true);}
@@ -181,8 +189,25 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
         if(!active())return;
         draft='';lastRequest=null;selected.clear();
         setPage('compose');
-      }else if(op==='log'){currentId=props.id;draft='';setPage('compose');}
-      else setPage('updates');
+      }else if(op==='log'){
+        // Open only after the server has recorded the change. A same-tab
+        // navigation avoids a popup following an asynchronous save.
+        const saved=offers.find(o=>o.id===props.id&&o.status==='logged');
+        if(!saved)throw Error('עדכון היומן לא אומת. יש לרענן את העדכונים.');
+        const number=person(saved.patient)?.number;
+        const stillHere=state.view==='visits'&&page==='updates'&&!document.hidden;
+        page='updates';
+        draw();
+        if(!number){
+          note('הועבר לארכיון. חסר מספר תקין. יש לתקן את המספר בכרטיס המטופל ולפתוח את האישור מהארכיון.',true);
+        }else{
+          note('הועבר לארכיון. השליחה מתבצעת ב־WhatsApp. אפשר לפתוח שוב את האישור מהארכיון.');
+          if(stillHere){
+            try{window.location.assign(wlink(number,confirmation(saved)));}
+            catch{note('הועבר לארכיון. WhatsApp לא נפתח. אפשר לפתוח את האישור מהארכיון.',true);}
+          }
+        }
+      }else setPage(op==='confirm'?'archive':'updates');
     }catch(err){if(active())note(err.message,true);}
     finally{if(active())body.inert=false;busy=false;}
   }
@@ -244,7 +269,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     try{
       if(op==='new')reset(id||people[0].id);
       if(op==='again')reset(o.patient,o.reason);
-      if(op==='updates'){setPage('updates');refresh(true);}
+      if(op==='updates'||op==='archive'){setPage(op);refresh(true);}
       if(op==='refresh')refresh(true);
       if(op==='prefs')setPage('hours');
       if(op==='picker')setPage('picker');
@@ -268,7 +293,8 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
         target.disabled=false;
       }
       if(op==='message'){currentId=id;draft='';setPage('compose');}
-      if(op==='log'||op==='confirm')await mutate(op,{id});
+      if(op==='log'&&o?.status==='selected')await mutate(op,{id});
+      if(op==='confirm'&&o?.status==='logged')await mutate(op,{id});
       if(op==='cancel'&&window.confirm('לבטל את ההצעה ולסגור את הקישור?'))await mutate('cancel',{id,expected:o.status});
       if(op==='copy'){
         const field=$('visit-url');

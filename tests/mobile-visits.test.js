@@ -6,7 +6,7 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=wa2')","await loadVisits()");
+  .replace("await import('./visits/clinic.js?v=archive1')","await loadVisits()");
 const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint='sandbox';
@@ -58,7 +58,9 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  t.after(()=>controller.abort());
  const inject=(k,value)=>{const orig=Object.getOwnPropertyDescriptor(globalThis,k);Object.defineProperty(globalThis,k,{configurable:true,value});t.after(()=>{if(orig)Object.defineProperty(globalThis,k,orig);else delete globalThis[k];});};
  inject('localStorage',{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)});
- inject('window',{addEventListener(){}});
+ const opened=[];
+ let rejectLog=true;
+ inject('window',{addEventListener(){},location:{assign:href=>opened.push(new URL(href))}});
  inject('location',{href:'https://example.org/#clinic=private-endpoint'});
  inject('document',{addEventListener:(k,f)=>handlers[k]=f,createElement:()=>({remove(){}}),head:{append(){}},querySelectorAll:()=>[]});
  inject('MutationObserver',class {observe(){} disconnect(){}});
@@ -69,7 +71,11 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.token));
      server.push({id:Buffer.from(digest).toString('hex'),patient:request.patient,reason:request.reason,slots:request.slots,status:'waiting',created:Date.now(),until:Date.now()+86400000});
    }
-   if(request.op==='log')server[0].status='logged';
+   if(request.op==='log'){
+     if(rejectLog)return {ok:true,json:async()=>({error:'בדיקת כשל שמירה'})};
+     server.find(o=>o.id===request.id).status='logged';
+   }
+   if(request.op==='confirm')server.find(o=>o.id===request.id).status='confirmed';
    return {ok:true,json:async()=>({offers:structuredClone(server)})};
  });
  await initVisits({$,state,view:v=>state.view=v,esc:x=>x,today,signal:controller.signal,active:()=>!controller.signal.aborted});
@@ -98,8 +104,37 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  await click('updates');await new Promise(resolve=>setImmediate(resolve));
  assert.match($('visit-body').innerHTML,/שם בדיקה/);
  assert.match($('visit-body').innerHTML,/עדכנתי ביומן/);
- await click('log:'+server[0].id);
- assert.match(checkRecipient(),/הפגישה נקבעה/);
+ const id=server[0].id;
+ assert.match($('visit-home').innerHTML,/עדכונים \(1\)/);
+ await click('log:'+id);
+ assert.equal(opened.length,0);
+ assert.match($('visit-body').innerHTML,/עדכנתי ביומן/);
+ rejectLog=false;
+ await Promise.all([click('log:'+id),click('log:'+id)]);
+ assert.equal(opened.length,1);
+ assert.equal(opened[0].origin,'https://wa.me');
+ assert.equal(opened[0].pathname,'/972520000002');
+ assert.match(opened[0].searchParams.get('text'),/הפגישה נקבעה.*09:00/);
+ assert.doesNotMatch(opened[0].searchParams.get('text'),/choose.html/);
+ assert.doesNotMatch($('visit-home').innerHTML,/עדכונים \(1\)/);
+ assert.doesNotMatch($('visit-body').innerHTML,/שם בדיקה|עדכנתי ביומן|שלחתי את האישור/);
+ assert.match($('visit-body').innerHTML,/אין עדכונים פתוחים/);
+ await click('archive');await new Promise(resolve=>setImmediate(resolve));
+ assert.match($('visit-body').innerHTML,/עודכן ביומן/);
+ assert.match($('visit-body').innerHTML,/שם בדיקה/);
+ await click('message:'+id);
+ assert.equal(checkRecipient(),opened[0].searchParams.get('text'));
+ await click('confirm:'+id);
+ assert.match($('visit-body').innerHTML,/סומן כנשלח/);
+ await click('updates');await new Promise(resolve=>setImmediate(resolve));
+ assert.doesNotMatch($('visit-body').innerHTML,/שם בדיקה/);
+ assert.equal(opened.length,1);
+ server.push({...server[0],id:'other-missing-phone',status:'selected'});
+ await click('refresh');await new Promise(resolve=>setImmediate(resolve));
+ await click('log:other-missing-phone');
+ assert.match($('visit-status').textContent,/חסר מספר תקין/);
+ assert.equal(opened.length,1);
+ assert.match($('visit-body').innerHTML,/אין עדכונים פתוחים/);
  assert.doesNotMatch(JSON.stringify([...store]),/patient-private-id|052-000|972520000002|שם בדיקה/);
 });
 test('visit recipients use Israeli international format and missing numbers never open a chooser',()=>{
