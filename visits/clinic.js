@@ -1,6 +1,6 @@
 import {phoneForWhatsApp,money} from '../domain.js?v=onboarding-pilot';
-import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js?v=settings2';
-import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js';
+import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js?v=slots3';
+import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js?v=slots3';
 
 // The private patient association stays in this browser. The trial service
 // only receives the sandbox placeholder, availability and random capabilities.
@@ -288,7 +288,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
   listen(document,'visibilitychange',refreshIfNeeded);
   const timer=setInterval(()=>{if(active()&&!document.hidden&&['dashboard','visits'].includes(state.view)&&offers.some(o=>o.status==='waiting'))refresh();},18000);
   const css=document.createElement('link');
-  css.rel='stylesheet';css.href='./visits/style.css?v=settings2';document.head.append(css);
+  css.rel='stylesheet';css.href='./visits/style.css?v=slots3';document.head.append(css);
   function shortcuts(){
     for(const edit of document.querySelectorAll('[data-edit-patient]')){
       const id=edit.dataset.editPatient;

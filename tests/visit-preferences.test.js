@@ -5,7 +5,8 @@ import vm from 'node:vm';
 import {backendFiles} from '../onboarding/google.js';
 import {initial,validatePreferences,messageText,readPreferences,mountPreferences} from '../visits/preferences.js';
 import {activateSync,preferenceFiles} from '../visits/sync.js';
-import {weekSlots} from '../visits/shared.js';
+import {packDay} from '../visits/hours.js';
+import {weekSlots,dayTimes} from '../visits/shared.js';
 
 test('migrate local days, prefer private clinic settings and avoid invalid slot loops',()=>{
  const old={duration:40,gap:5,days:[null,['15:00','17:00'],null,null,null,null,null]};
@@ -64,14 +65,20 @@ test('private script enforces sandbox, lock, password, revision and existing she
  props.MORNING_ENV='sandbox';assert.equal(run({action:'getVisitPreferences'}).visitPrefs.revision,0);
  assert.equal(run({...save,value:{...initial,hours:0}}).success,false);
  assert.equal(row,undefined);
- assert.deepEqual(run(save).visitPrefs,{revision:1,value:initial});
+ assert.deepEqual(run(save).visitPrefs,{revision:1,value:initial,schema:2});
  assert.equal(run(save).code,'CONFLICT');
  assert.deepEqual(run({action:'getAllData'}).clinicSettings.visitPrefs.value,initial);
+ const split={...initial,days:[{ranges:[['08:00','12:00'],['15:00','19:00']],starts:['13:15']},...initial.days.slice(1)]};
+ assert.equal(run({...save,value:split,revision:1}).success,true);
+ assert.deepEqual(run({action:'getAllData'}).clinicSettings.visitPrefs.value,split);
  row=['other','private'];assert.equal(run(save).success,false);assert.deepEqual(row,['other','private']);
  assert.equal(run({action:'getAllData'}).clinicSettings.visitPrefs.error,true);
  assert.equal(held,false);
 });
 test('settings form saves edited hours and messages without calling Google or sending a message',async t=>{
+ const originalDocument=globalThis.document;
+ globalThis.document={createElement:()=>({})};
+ t.after(()=>{if(originalDocument)globalThis.document=originalDocument;else delete globalThis.document;});
  const inputs={duration:{valueAsNumber:45},hours:{valueAsNumber:7},gap:{valueAsNumber:15},signature:{value:'דנה'}};
  initial.days.forEach((d,i)=>{inputs['day'+i]={checked:!!d};if(d)d.forEach((v,j)=>inputs['time'+i+j]={value:v});});
  initial.templates.forEach((v,i)=>inputs['text'+i]={value:v});
@@ -81,6 +88,7 @@ test('settings form saves edited hours and messages without calling Google or se
  const old=globalThis.localStorage;
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{setItem:(key,value)=>cache=value}});
  t.after(()=>{Object.defineProperty(globalThis,'localStorage',{configurable:true,value:old});});
+ $('visit-config').querySelectorAll=()=>mockDayInputs(inputs);
  mountPreferences({$,esc:String,active:()=>true,prefs:initial,onSave:v=>saved=v,request:()=>assert.fail()});
  assert.match($('visit-preferences').innerHTML,/הודעות WhatsApp/);
  inputs.text3.value='ניפגש {תאריך} בשעה {שעה}';events['visit-configinput']();
@@ -137,7 +145,7 @@ test('sandbox settings directory restores login controls on exit and saves payme
    t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k];});
  };
  replace('localStorage',{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)});
- replace('document',{createComment:()=>({})});
+ replace('document',{createComment:()=>({}),createElement:()=>({})});
  $('settings-form').querySelector=()=>$('header');
  $('settings-form').elements={rememberAccess:{},signature:{},accessToken:{}};
  $('visit-payment-form').elements.paymentSignature={addEventListener(){}};
@@ -147,6 +155,7 @@ test('sandbox settings directory restores login controls on exit and saves payme
  initial.days.forEach((d,i)=>{inputs['day'+i]={checked:!!d};if(d)d.forEach((v,j)=>inputs['time'+i+j]={value:v});});
  initial.templates.forEach((value,i)=>inputs['text'+i]={value});
  let remember;
+ $('visit-config').querySelectorAll=()=>mockDayInputs(inputs);
  mountPreferences({$,esc:x=>String(x).replaceAll('<','&lt;'),prefs:initial,clinic:{clinicName:'<img>',defaultRate:350},
    signal:controller.signal,active:()=>true,configured:true,money:String,setRemember:value=>remember=value,
    endpoint:'https://example.test',request:()=>assert.fail('unexpected backend call')});
@@ -163,4 +172,34 @@ test('sandbox settings directory restores login controls on exit and saves payme
  $('visit-remember').checked=false;events['visit-rememberchange']();assert.equal(remember,false);
  controller.abort();assert.equal($('settings-form').hidden,false);
  assert.deepEqual(restored,['header','connection','refresh','disconnect','settings-result']);
+});
+function mockDayInputs(inputs){
+ return initial.days.map((range,i)=>({
+   querySelector:selector=>selector==='[type=checkbox]'?inputs['day'+i]:{classList:{remove(){}},append(){}},
+   querySelectorAll:selector=>selector==='[data-kind=range]'&&range?[{querySelectorAll:()=>range.map((_,j)=>inputs['time'+i+j])}]:[]
+ }));
+}
+
+test('split shifts restart at each range, respect breaks and deduplicate exact times',()=>{
+ const day=packDay([['15:00','17:00'],['08:00','10:00']],['15:00','13:15','13:15']);
+ const prefs=validatePreferences({...initial,days:[day,null,null,null,null,null,null]});
+ assert.deepEqual(dayTimes(day,50,10),['08:00','09:00','13:15','15:00','16:00']);
+ const date='2026-11-08';
+ const week=weekSlots(date,prefs,date+'T08:30',[date+'T13:15',date+'T17:45']);
+ assert.deepEqual(week,[[date,['09:00','13:15','15:00','16:00','17:45'].map(t=>date+'T'+t)]]);
+ assert.deepEqual(readPreferences(JSON.stringify(prefs)),prefs);
+ assert.deepEqual(readPreferences('',{value:prefs}),prefs);
+});
+test('exact-only schedules, legacy hours and adjacent ranges keep their times',()=>{
+ const day=packDay([],['09:30','08:15','16:45']);
+ assert.deepEqual(dayTimes(day,90,10),['08:15','09:30','16:45']);
+ assert.deepEqual(packDay([['09:00','13:00']],[]),['09:00','13:00']);
+ const adjacent=packDay([['08:00','09:00'],['09:00','10:00']],[]);
+ validatePreferences({...initial,days:[day,adjacent,null,null,null,null,null]});
+ assert.deepEqual(dayTimes(adjacent,60,10),['08:00','09:00']);
+});
+test('blank days, incomplete times, short and overlapping ranges fail validation with weekday',()=>{
+ for(const day of [packDay([],[]),packDay([] ,['24:00']),packDay([],['']),packDay([['08:00','11:00'],['10:30','12:00']],[]),packDay([['12:00','12:20']],[]),{ranges:[['10:00','11:00']],starts:['13:15'],extra:1}]){
+   assert.throws(()=>validatePreferences({...initial,days:[null,day,null,null,null,null,null]}),e=>e.day===1&&e.message.includes('שני'));
+ }
 });

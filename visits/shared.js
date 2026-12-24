@@ -37,13 +37,28 @@ export function plusDays(d,n){
 export const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 export const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
 export const defaults={duration:50,gap:10,days:[['09:00','14:00'],null,['15:00','20:00'],null,['09:00','16:00'],null,null]};
+// A single range retains the original two-string format for existing clinics.
+export function dayParts(day){
+  return Array.isArray(day)?{ranges:[day],starts:[]}:day||{ranges:[],starts:[]};
+}
+export function dayTimes(day,duration,gap){
+  const {ranges,starts}=dayParts(day);
+  const result=new Set(starts.filter(Boolean));
+  if(Number.isInteger(duration)&&duration>=10&&Number.isInteger(gap)&&gap>=0){
+    for(const [from,to] of ranges){
+      if(!from||!to)continue;
+      for(let m=minutes(from);m+duration<=minutes(to);m+=duration+gap)result.add(clock(m));
+    }
+  }
+  return [...result].sort();
+}
 export function weekSlots(start,prefs,now,selected=[]){
   const rows=[];
   for(let i=0;i<7;i++){
     const d=plusDays(start,i),day=prefs.days[new Date(d+'T12:00Z').getUTCDay()];
     const slots=new Set(selected.filter(s=>s.startsWith(d+'T')));
-    if(day)for(let m=minutes(day[0]);m+prefs.duration<=minutes(day[1]);m+=prefs.duration+prefs.gap){
-      const slot=d+'T'+clock(m);
+    for(const time of dayTimes(day,prefs.duration,prefs.gap)){
+      const slot=d+'T'+time;
       if(slot>now)slots.add(slot);
     }
     if(slots.size)rows.push([d,[...slots].sort()]);

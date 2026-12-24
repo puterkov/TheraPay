@@ -1,7 +1,7 @@
 import {onboardingConfig} from '../onboarding-config.js';
 import {googleRequest,GOOGLE_SCOPES} from '../onboarding/google.js';
 import {passwordPolicyFiles} from '../onboarding/upgrade.js';
-import {validatePreferences} from './preferences.js';
+import {validatePreferences} from './preferences.js?v=slots3';
 
 export function loadGoogle(){
   if(window.google?.accounts?.oauth2)return Promise.resolve();
@@ -47,7 +47,7 @@ function visitPrefs_(req){
     sheet.getRange('A1:B1').setValues([[marker,JSON.stringify(record)]]);
     SpreadsheetApp.flush();
   }
-  return record;
+  return {revision:record.revision,value:record.value,schema:2};
 }
 const route="if(req.action==='getAllData')result=readData_();";
 const replacement=[
@@ -74,6 +74,21 @@ export function preferenceFiles(files,resources){
   return [...copy,extra];
 }
 
+// Replace only the exact, unmodified v1 handler installed by this sandbox.
+export async function upgradePreferenceFiles(files,resources){
+  const previous=files.find(f=>f.name==='VisitPreferences'&&f.type==='SERVER_JS');
+  if(previous){
+    const bytes=new TextEncoder().encode(previous.source.replace(/\r\n/g,'\n').trim());
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+    if(hash==='7ddf0d189c00d7e17d1f9d05e941ff7439190b83ae98c742624ca4edb6ae948f'){
+      const copy=clean(files),core=copy.find(f=>f.name==='Code');
+      if(core?.source.split(replacement).length!==2)throw Error('גרסת הסנכרון הקיימת אינה מזוהה.');
+      core.source=core.source.replace(replacement,route);
+      return preferenceFiles(copy.filter(f=>f.name!=='VisitPreferences'),resources);
+    }
+  }
+  return preferenceFiles(files,resources);
+}
 export async function activateSync(endpoint,active,report){
   const token=await authorize();
   const tag=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -100,7 +115,7 @@ export async function activateSync(endpoint,active,report){
   }
   const config=await current(),version=config.versionNumber;
   const published=await request(base+'/content?versionNumber='+version);
-  const updated=preferenceFiles(published.files,{spreadsheetId:file.id,ownerEmail:account.email});
+  const updated=await upgradePreferenceFiles(published.files,{spreadsheetId:file.id,ownerEmail:account.email});
   if(canonical(updated)===canonical(published.files))return;
   const changed=()=>Error('יש שינויים נוספים בסקריפט. הסנכרון נעצר כדי לשמור עליהם.');
   const head=async()=>canonical((await request(base+'/content')).files);
@@ -109,7 +124,7 @@ export async function activateSync(endpoint,active,report){
   report('מפעיל סנכרון בקליניקת הבדיקה…');
   if(original!==canonical(updated))await request(base+'/content',{method:'PUT',body:{files:updated}});
   if(await head()!==canonical(updated))throw changed();
-  const next=await request(base+'/versions',{method:'POST',body:{description:'TheraPay sandbox visit preferences v1'}});
+  const next=await request(base+'/versions',{method:'POST',body:{description:'TheraPay sandbox visit preferences v2'}});
   if(!Number.isInteger(next.versionNumber)||canonical((await request(base+'/content?versionNumber='+next.versionNumber)).files)!==canonical(updated))throw changed();
   if((await current()).versionNumber!==version)throw changed();
   await request(path,{method:'PUT',body:{deploymentConfig:{scriptId:marker.therapayScriptId,versionNumber:next.versionNumber,manifestFileName:config.manifestFileName||'appsscript',description:config.description||'TheraPay onboarding pilot'}}});

@@ -1,8 +1,8 @@
+import {dayEditor,mountHours} from './hours.js?v=slots3';
 import {settingsCard, mountSettings} from './settings.js?v=settings2';
-import {defaults,labelDate,reasons} from './shared.js';
+import {defaults,labelDate,reasons} from './shared.js?v=slots3';
 
 const titles=[...reasons,'אישור אחרי עדכון היומן'];
-const days=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
 const intro=[
   'בהמשך לבקשתך לשינוי הפגישה, הנה כמה מועדים חלופיים.',
   'לצערי אצטרך לשנות את מועד הפגישה שלנו. מתנצלת על אי הנוחות ומציעה כמה מועדים חלופיים.',
@@ -21,10 +21,23 @@ export function validatePreferences(value){
   if(!within(duration,10,180)||!within(gap,0,180)||!within(hours,1,72))throw Error('בדקו את משך הפגישה, ההפסקה ותוקף הקישור.');
   if(!Array.isArray(days)||days.length!==7||!days.some(Boolean))throw Error('יש לבחור לפחות יום פעילות אחד.');
   const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
-  for(const day of days){
+  const valid=t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+  const names=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+  for(const [index,day] of days.entries()){
     if(day===null)continue;
-    if(!Array.isArray(day)||day.length!==2||!day.every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))||mins(day[1])-mins(day[0])<duration)
-      throw Error('בכל יום פעיל נדרש זמן לפגישה אחת לפחות.');
+    const bad=text=>{const err=Error('יום '+names[index]+' · '+text);err.day=index;throw err;};
+    const single=Array.isArray(day);
+    if(!single&&(!day||Object.keys(day).sort().join(',')!=='ranges,starts'))bad('מבנה שעות שגוי.');
+    const {ranges,starts}=single?{ranges:[day],starts:[]}:day;
+    if(!Array.isArray(ranges)||!Array.isArray(starts)||!(ranges.length+starts.length))bad('הוסיפו טווח או שעה מדויקת, או בטלו את סימון היום.');
+    for(const range of ranges){
+      if(!Array.isArray(range)||range.length!==2||!range.every(valid))bad('יש להשלים את שעות ההתחלה והסיום.');
+      if(mins(range[1])-mins(range[0])<duration)bad('כל טווח צריך להספיק לפגישה אחת לפחות.');
+    }
+    const sorted=ranges.slice().sort((a,b)=>mins(a[0])-mins(b[0]));
+    if(sorted.some(([start],i)=>i>0&&start<sorted[i-1][1]))bad('טווחי השעות חופפים. יש לתקן את שעות ההתחלה והסיום.');
+    if(!starts.every(valid))bad('יש להשלים את שעות ההתחלה המדויקות.');
+    if(new Set(starts).size!==starts.length)bad('אותה שעה הוזנה פעמיים.');
   }
   if(typeof signature!=='string'||signature.length>100)throw Error('החתימה מוגבלת ל־100 תווים.');
   if(!Array.isArray(templates)||templates.length!==4)throw Error('נדרשים ארבעה נוסחי הודעה.');
@@ -53,18 +66,15 @@ export function messageText(prefs,{index,name,link,slot,signature,hours=prefs.ho
 
 export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey,active,signal,signature,onSave,back,clinic,configured,money,setRemember}){
   const root=$('visit-preferences');
-  const rows=days.map((day,i)=>{
-    const range=prefs.days[i];
-    return '<div><label><input type="checkbox" name="day'+i+'" '+(range?'checked':'')+'>'+day+'</label>'+
-      [0,1].map(j=>'<input type="time" name="time'+i+j+'" aria-label="'+day+(j?' סיום':' התחלה')+'" value="'+(range?range[j]:j?'17:00':'09:00')+'" '+(range?'':'disabled')+'>').join('')+'</div>';
-  }).join('');
   const number=(name,title,min,max)=>'<label>'+title+'<input type="number" inputmode="numeric" min="'+min+'" max="'+max+'" name="'+name+'" value="'+prefs[name]+'"></label>';
   root.innerHTML='<form id="visit-config" novalidate>'+
     settingsCard('schedule','ימי פעילות ושעות פגישה','','calendar')+
     '<p class="visit-muted">שעות לפי שעון ישראל. לפני השליחה בוחרים אילו מועדים פנויים ביומן הפיזי.</p>'+
-    '<div class="visit-days"><div><span>יום</span><span>התחלה</span><span>סיום</span></div>'+rows+'</div>'+
+
     '<div class="visit-fields">'+number('duration','משך פגישה בדקות',10,180)+number('gap','הפסקה בדקות',0,180)+number('hours','תוקף הקישור בשעות',1,72)+'</div>'+
-    '<p class="visit-muted">אפשר לבחור בין שעה ל־72 שעות. השינוי יחול על קישורים חדשים בלבד.</p></details>'+
+    '<p class="visit-muted">אפשר לבחור בין שעה ל־72 שעות. השינוי יחול על קישורים חדשים בלבד.</p>'+
+    '<p class="hours-guide">לחצו על יום כדי לערוך אותו. בכל טווח נוצרים מועדים לפי משך הפגישה וההפסקה. אפשר גם לקבוע שעות התחלה מדויקות, עם טווח או בלעדיו.</p>'+
+    '<div class="visit-days">'+dayEditor(prefs.days)+'</div></details>'+
     settingsCard('templates','תבניות הודעות WhatsApp','שינוי מועד, פגישה נוספת ואישור סופי','message')+
     '<label class="field">חתימה להודעות תיאום<input name="signature" maxlength="100" value="'+esc(prefs.signature)+'" placeholder="'+esc(signature||'שם המטפלת')+'"></label>'+
     titles.map((title,i)=>'<details><summary>'+title+'</summary>'+
@@ -88,30 +98,34 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
   }
   root.hidden=false;
   const form=$('visit-config'),f=form.elements,enable=$('visit-enable'),status=$('visit-pref-status');
+  const hoursEditor=mountHours(form,signal,changed);
   let working=false,dirty=false,activate;
   const report=(text,error=false)=>{
     status.textContent=text;status.classList.toggle('error',error);
     directory?.status(text,error,dirty);
   };
   function storage(){
-    $('visit-connect').hidden=!!remote;
+    const upgrade=remote&&!remote.error&&remote.schema!==2;
+    $('visit-connect').hidden=!!remote&&!upgrade;
+    if(upgrade){
+      $('visit-connect').querySelector('summary').textContent='עדכון הסנכרון למספר טווחים ביום';
+      enable.textContent='עדכון ושמירה דרך Google';
+    }
     directory?.update(prefs,remote);
     $('visit-storage').textContent=remote?.error?'טעינת הגדרות התיאום נכשלה. יש לרענן לפני שמירה.':remote?'שמירה בגיליון הפרטי של הקליניקה':'השמירה במכשיר הזה בלבד. אפשר להפעיל סנכרון ב״חיבור לגיליון״.';
   }
   function collect(){
     return {duration:f.duration.valueAsNumber,gap:f.gap.valueAsNumber,hours:f.hours.valueAsNumber,
-      days:days.map((_,i)=>f['day'+i].checked?[f['time'+i+'0'].value,f['time'+i+'1'].value]:null),
+      days:hoursEditor.collect(),
       signature:f.signature.value.trim(),templates:titles.map((_,i)=>f['text'+i].value.trim())};
   }
   function preview(){
+    hoursEditor.update();
     const sample=collect();
     titles.forEach((_,index)=>$('visit-preview-'+index).textContent=messageText(sample,{index,name:'נועה',signature:signature||'',link:'https://example.org/visit',slot:'2030-06-04T16:30',hours:sample.hours||24}));
   }
   function changed(){dirty=true;report('יש שינויים שטרם נשמרו.');preview();}
   form.addEventListener('input',changed,{signal});
-  form.addEventListener('change',e=>{
-    if(e.target.type==='checkbox')e.target.closest('div').querySelectorAll('input[type=time]').forEach(input=>input.disabled=!e.target.checked);
-  },{signal});
   form.addEventListener('click',e=>{
     const {insert,reset,token}=e.target.dataset;
     if(insert!==undefined){
@@ -123,6 +137,8 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
   async function save(next){
     if(remote){
       if(remote.error)throw Error('לא ניתן לשמור לפני רענון הנתונים.');
+      if(remote.schema!==2&&next.days.some(day=>day&&!Array.isArray(day)))
+        throw Error('כדי לשמור כמה טווחים או שעות מדויקות יש לעדכן את הסנכרון ב״חיבור לגיליון״.');
       const data=await request('saveVisitPreferences',{value:next,revision:remote.revision});
       if(!active())return;
       if(data.visitPrefs?.revision!==remote.revision+1)throw Error(conflict);
@@ -134,15 +150,20 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
   async function run(fn){
     if(working||!active())return;
     working=true;form.inert=true;directory?.setBusy(true);report('שומר…');
-    try{await fn();}catch(err){if(active())report(err.message,true);}
+    try{await fn();}catch(err){
+      if(active()){
+        report(err.message,true);
+        if(Number.isInteger(err.day))hoursEditor.show(err.day,err.message);
+      }
+    }
     finally{working=false;form.inert=false;if(active())directory?.setBusy(false);}
   }
   form.addEventListener('submit',e=>{e.preventDefault();run(()=>save(validatePreferences(collect())));},{signal});
   $('visit-back').addEventListener('click',()=>{if(dirty)report('שמרו את השינויים לפני המעבר לתיאום.',true);else back();},{signal});
   $('visit-connect').addEventListener('toggle',async e=>{
-    if(!e.target.open||remote||activate)return;
+    if(!e.target.open||remote?.schema===2||remote?.error||activate)return;
     try{
-      const module=await import('./sync.js');
+      const module=await import('./sync.js?v=slots3');
       await module.loadGoogle();
       if(active()){activate=module.activateSync;enable.disabled=false;}
     }catch{if(active())report('לא ניתן לטעון את Google. סגרו ופתחו שוב את אזור הסנכרון.',true);}
@@ -152,14 +173,18 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
     report('ממתין לאישור חשבון הבעלים…');
     await activate(endpoint,active,report);
     if(!active())return;
+    const expected=remote?.revision??0;
     report('בודק את החיבור לגיליון…');
+    let verified;
     for(let i=0;i<5&&active();i++){
       if(i)await new Promise(resolve=>setTimeout(resolve,2500));
       if(!active())return;
-      try{remote=(await request('getVisitPreferences')).visitPrefs;if(remote)break;}catch(err){if(i===4)throw err;}
+      try{verified=(await request('getVisitPreferences')).visitPrefs;if(verified?.schema===2)break;}catch(err){if(i===4)throw err;}
     }
     if(!active())return;
-    if(!remote||remote.revision!==0){remote={error:true};storage();throw Error(conflict);}
+    if(verified?.schema!==2)throw Error('הסנכרון טרם התעדכן. נסו שוב בעוד רגע.');
+    remote=verified;
+    if(remote.revision!==expected){remote={error:true};storage();throw Error(conflict);}
     storage();await save(next);
   }),{signal});
   storage();preview();

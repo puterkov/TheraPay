@@ -6,7 +6,7 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=settings2')","await loadVisits()");
+  .replace("await import('./visits/clinic.js?v=slots3')","await loadVisits()");
 const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint='sandbox';

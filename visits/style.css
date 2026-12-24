@@ -33,7 +33,7 @@
 #visits textarea{min-height:210px;overflow-wrap:anywhere;font-size:16px}
 #visits .chip{font-size:12px;color:#ffda81;background:#453a20;padding:6px 9px;border-radius:8px}
 #visits .chip.closed{color:#a7e5c4;background:#254439}
-#visit-preferences .visit-days>div{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;gap:5px;margin-top:8px}
+
 #visit-preferences .visit-days input[type=checkbox]{width:20px}
 #visit-preferences .visit-days input[type=time]{padding:5px}
 #visit-preferences .visit-days input:disabled{opacity:.4}
@@ -44,7 +44,7 @@
 #visits .visit-bottom{margin-top:10px}
 .visit-patient{font-size:13px;min-height:38px;padding:6px 7px;margin-top:4px}
 .visit-sandbox{color:#ffda81;font-size:12px}
-@media(max-width:520px){#visits .panel{padding:13px}#visits .visit-times button{min-width:61px;font-size:14px}#visits .visit-actions>*{flex:1 1 120px}#visit-preferences .visit-days label{font-size:14px;gap:4px}#visit-preferences .visit-days>div{grid-template-columns:minmax(60px,1fr) minmax(82px,1.2fr) minmax(82px,1.2fr)}#visit-preferences .visit-days input[type=time]{font-size:14px;padding:1px}#visits .visit-bottom button{width:100%}.visit-tools{gap:5px}.visit-tools button{font-size:13px;padding:6px}}
+@media(max-width:520px){#visits .panel{padding:13px}#visits .visit-times button{min-width:61px;font-size:14px}#visits .visit-actions>*{flex:1 1 120px}#visit-preferences .visit-days input[type=time]{font-size:14px;padding:1px}#visits .visit-bottom button{width:100%}.visit-tools{gap:5px}.visit-tools button{font-size:13px;padding:6px}}
 #visit-home[hidden]{display:none}
 #visit-home{margin:0 0 20px}
 #visits .visit-times button[aria-pressed=true]{direction:ltr}
@@ -62,7 +62,7 @@
 #visit-preferences [role=status]{color:var(--green);font-size:14px}
 #visit-preferences [role=status].error{color:#ffb4a9}
 #visit-preferences [hidden]{display:none}
-@media(max-width:520px){#visit-preferences form{padding:12px}#visit-preferences .visit-days>div{grid-template-columns:minmax(62px,1fr) repeat(2,minmax(0,1.16fr))}}
+@media(max-width:520px){#visit-preferences form{padding:12px}}
 #visit-preferences details:not([open])>summary:before{content:'▸'}
 #visit-preferences details[open]>summary:before{content:'▾'}
 /* Six sections for the authenticated sandbox, scoped to the visit module. */
@@ -99,3 +99,23 @@
   #visit-preferences .dialog-head h1{font-size:22px}
   #visit-preferences .dialog-head button{padding-inline:2px}
 }
+#visit-preferences .hours-guide{font-size:14px;line-height:1.6;color:#d4e2f2}
+#visit-preferences .hours-day{border-top:1px solid var(--line)}
+#visit-preferences .hours-head{display:flex;align-items:center;gap:6px}
+
+#visit-preferences .hours-head button{flex:1;min-width:0;justify-content:flex-end;padding:9px 4px;font-size:14px}
+#visit-preferences .hours-head strong{margin-inline-end:auto;color:#f1f5f9;font-size:15px}
+#visit-preferences .hours-head button span{direction:ltr;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#visit-preferences .hours-head button:after{content:'⌄';font-size:18px;line-height:1}
+#visit-preferences .hours-head button[aria-expanded=true]:after{transform:rotate(180deg)}
+#visit-preferences .hours-head:has(input:not(:checked)) button{color:var(--muted);font-weight:400}
+#visit-preferences .hours-panel{padding-bottom:14px}
+#visit-preferences .hours-row{display:flex;align-items:end;gap:6px;margin:0 0 10px}
+#visit-preferences .hours-row label{display:grid;min-width:0;flex:1;gap:5px;font-size:13px;color:var(--muted)}
+#visit-preferences .hours-row button{width:42px;min-height:46px;padding:0;color:#ffb3a8;font-size:22px}
+#visit-preferences .hours-add{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#visit-preferences .hours-add button{padding:7px 2px;font-size:14px}
+#visit-preferences .hours-preview{background:#121f34;color:var(--muted);font-size:13px;line-height:1.65;margin-top:10px;border-radius:10px;padding:9px 12px}
+#visit-preferences .hours-preview div{color:#a5f3e9;text-align:right;font-variant-numeric:tabular-nums;font-size:14px;word-spacing:2px}
+#visit-preferences .hours-preview.hours-error{color:#ffc6bf}
+@media(max-width:370px){#visit-preferences .hours-add button{font-size:12px}}
