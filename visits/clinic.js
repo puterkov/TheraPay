@@ -1,5 +1,6 @@
 import {phoneForWhatsApp} from '../domain.js?v=onboarding-pilot';
-import {appointmentText, labelDate, labelSlot, reasons, defaults, israelNow, weekSlots, plusDays, minutes, clashes, scheduleCall} from './shared.js';
+import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js';
+import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js';
 
 // The private patient association stays in this browser. The trial service
 // only receives the sandbox placeholder, availability and random capabilities.
@@ -19,14 +20,14 @@ export function visitNumber(value){
     return number;
   }catch{return '';}
 }
-export async function initVisits({$,esc,state,view,today,active,signal}){
+export async function initVisits({$,esc,state,view,today,active,signal,endpoint,request,openSettings}){
   const root=$('visits'),prefix='THERAPAY_VISIT_SB1_';
   const listen=(node,event,fn)=>node.addEventListener(event,(...args)=>{if(active())return fn(...args);},{signal});
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
   const owner=localStorage.getItem(prefix+'owner')||random();
   localStorage.setItem(prefix+'owner',owner);
   const key=k=>prefix+owner+'_'+k;
-  let prefs=JSON.parse(localStorage.getItem(key('prefs'))||'null')||defaults;
+  let prefs=readPreferences(localStorage.getItem(key('prefs')),state.clinicSettings?.visitPrefs);
   const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name,number:visitNumber(p.phone)}));
   if(!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
   const aliases=await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
@@ -50,7 +51,9 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   };
   const body=$('visit-body');
   const archived=o=>['logged','confirmed','expired','cancelled'].includes(o.status);
-  const confirmation=o=>'בדיקת TheraPay · אישור לדוגמה בלבד\nשלום, הפגישה נקבעה ל'+labelSlot(o.answer)+'. נתראה!';
+  const message=(o,link)=>messageText(prefs,{index:link?o.reason:3,link,name:person(o.patient)?.name||'',slot:o.answer,
+    hours:Math.round((o.until-o.created)/3600000)||prefs.hours,signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||''});
+  const confirmation=o=>message(o,'');
   function tools(){
     const n=offers.filter(o=>['declined','selected'].includes(o.status)).length;
     const buttons=button('new','תיאום פגישה','')+button('updates','עדכונים'+(n?' ('+n+')':''));
@@ -74,7 +77,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     }).join('');
     const outside=[...selected].filter(s=>s.slice(0,10)<start||s.slice(0,10)>end);
     const total=selected.size;
-    body.innerHTML='<div class="panel"><div class="visit-wrap"><h2>תיאום פגישה</h2>'+button('prefs','שעות פעילות','quiet')+'</div>'+
+    body.innerHTML='<div class="panel"><div class="visit-wrap"><h2>תיאום פגישה</h2>'+button('prefs','שעות והודעות','quiet')+'</div>'+
       '<label class="field">מטופל קיים<select id="visit-person">'+people.map(p=>'<option value="'+esc(p.id)+'" '+(patientId===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
       '<div class="visit-actions">'+reasons.map((r,i)=>button('reason:'+i,r,'secondary','aria-pressed="'+(reason===i)+'"')).join('')+'</div>'+
       '<p class="visit-muted">סמנו מועדים פנויים לפי היומן הפיזי. שעות עם קו שמורות להצעה אחרת. כל השעות לפי שעון ישראל.</p>'+
@@ -85,19 +88,8 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
       '<label>תאריך<input name="date" type="date" min="'+today()+'" max="'+plusDays(today(),119)+'" required value="'+start+'"></label>'+
       '<label>שעה<input type="time" name="time" required></label><button type="submit">הוספה</button></form></details>'+
       (outside.length?'<div class="visit-muted">נבחרו בשבועות נוספים</div><div class="visit-actions">'+outside.map(s=>button('slot:'+s,short(s)+' · '+s.slice(11)+' ×')).join('')+'</div>':'')+
-      '<div class="visit-wrap visit-bottom"><div><strong>'+(total===1?'נבחר מועד אחד':total?'נבחרו '+total+' מועדים':'בחרו עד 10 מועדים')+'</strong><div class="visit-muted">קישור אישי ל־24 שעות</div></div>'+
+      '<div class="visit-wrap visit-bottom"><div><strong>'+(total===1?'נבחר מועד אחד':total?'נבחרו '+total+' מועדים':'בחרו עד 10 מועדים')+'</strong><div class="visit-muted">תוקף הקישור · '+lifetime(prefs.hours)+'</div></div>'+
       button('create','הכנת הודעה ל־WhatsApp','',total?'':'disabled')+'</div></div>';
-  }
-  function hours(){
-    const days=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
-    body.innerHTML='<form class="panel" id="visit-hours"><h2>שעות פעילות בקליניקה</h2><p class="visit-muted">ההגדרות נשמרות בדפדפן הבדיקה הזה.</p>'+
-      '<div class="visit-days"><div><span>יום</span><span>התחלה</span><span>סיום</span></div>'+days.map((d,i)=>{
-        const day=prefs.days[i];
-        return '<div><label><input type="checkbox" name="day'+i+'" '+(day?'checked':'')+'>'+d+'</label>'+
-          [0,1].map(j=>'<input type="time" required name="time'+i+j+'" aria-label="'+d+(j?' סיום':' התחלה')+'" value="'+(day?day[j]:j?'17:00':'09:00')+'" '+(day?'':'disabled')+'>').join('')+'</div>';
-      }).join('')+'</div><div class="visit-fields"><label>משך פגישה בדקות<input required type="number" min="10" max="180" name="duration" value="'+prefs.duration+'"></label>'+
-      '<label>הפסקה בדקות<input required type="number" min="0" max="180" name="gap" value="'+prefs.gap+'"></label></div>'+
-      '<div class="visit-actions"><button type="submit">שמירה</button>'+button('picker','ביטול','quiet')+'</div></form>';
   }
   function compose(o){
     if(!o){setPage('updates');return;}
@@ -109,7 +101,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     const token=localStorage.getItem(key(o.id));
     if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
     const link=final?'':url(token);
-    if(!draft)draft=final?confirmation(o):appointmentText(o.reason,link);
+    if(!draft)draft=final?confirmation(o):message(o,link);
     const open=number
       ? '<a id="visit-wa" data-number="'+number+'" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(number,draft))+'">פתיחה ב־WhatsApp ↗</a>'
       : '<button type="button" disabled>פתיחה ב־WhatsApp</button>';
@@ -145,7 +137,6 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   function draw(){
     tools();
     if(page==='picker')picker();
-    if(page==='hours')hours();
     if(page==='updates'||page==='archive')updates();
     if(page==='compose')compose(offers.find(o=>o.id===currentId));
   }
@@ -236,7 +227,6 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   });
   listen(root,'change',e=>{
     if(e.target.id==='visit-person')patientId=e.target.value;
-    if(e.target.type==='checkbox')e.target.closest('div').querySelectorAll('input[type=time]').forEach(el=>el.disabled=!e.target.checked);
   });
   listen(root,'submit',e=>{
     e.preventDefault();if(busy)return;
@@ -246,16 +236,6 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
         const s=f.date.value+'T'+f.time.value;
         if(!selected.has(s))toggle(s);
         start=plusDays(today(),Math.floor((Date.parse(s.slice(0,10))-Date.parse(today()))/604800000)*7);
-      }else{
-        const duration=Number(f.duration.value),gap=Number(f.gap.value);
-        const days=Array.from({length:7},(_,i)=>{
-          if(!f['day'+i].checked)return null;
-          const a=f['time'+i+'0'].value,b=f['time'+i+'1'].value;
-          if(minutes(b)-minutes(a)<duration)throw Error('בכל יום פעיל נדרש זמן לפגישה אחת לפחות.');
-          return [a,b];
-        });
-        if(!days.some(Boolean))throw Error('יש לבחור לפחות יום פעילות אחד.');
-        prefs={duration,gap,days};localStorage.setItem(key('prefs'),JSON.stringify(prefs));selected.clear();
       }
       setPage('picker');
     }catch(err){if(active())note(err.message,true);}
@@ -271,13 +251,13 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
       if(op==='again')reset(o.patient,o.reason);
       if(op==='updates'||op==='archive'){setPage(op);refresh(true);}
       if(op==='refresh')refresh(true);
-      if(op==='prefs')setPage('hours');
+      if(op==='prefs'){openSettings();$('visit-schedule').open=true;$('visit-preferences').scrollIntoView({block:'start'});}
       if(op==='picker')setPage('picker');
       if(op==='reason'){reason=Number(id);picker();}
       if(op==='slot'){toggle(id);picker();}
       if(op==='next'||op==='prev'){start=plusDays(start,op==='next'?7:-7);picker();}
       if(op==='create'){
-        const payload=trialPayload(reason,selected,prefs.duration);
+        const payload={...trialPayload(reason,selected,prefs.duration),hours:prefs.hours};
         const alias=aliases[people.findIndex(p=>p.id===patientId)];
         if(!alias)throw Error('יש לבחור מטופל מהרשימה.');
         const fingerprint=JSON.stringify([alias,payload]);
@@ -308,7 +288,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   listen(document,'visibilitychange',refreshIfNeeded);
   const timer=setInterval(()=>{if(active()&&!document.hidden&&['dashboard','visits'].includes(state.view)&&offers.some(o=>o.status==='waiting'))refresh();},18000);
   const css=document.createElement('link');
-  css.rel='stylesheet';css.href='./visits/style.css';document.head.append(css);
+  css.rel='stylesheet';css.href='./visits/style.css?v=prefs1';document.head.append(css);
   function shortcuts(){
     for(const edit of document.querySelectorAll('[data-edit-patient]')){
       const id=edit.dataset.editPatient;
@@ -328,6 +308,13 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     clearInterval(timer);observer.disconnect();css.remove();body.inert=false;
     document.querySelectorAll('.visit-patient').forEach(b=>b.remove());
   },{once:true});
+  if(request)mountPreferences({$,esc,prefs,endpoint,request,active,signal,remote:state.clinicSettings?.visitPrefs,
+    storageKey:key('prefs'),signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||'',
+    onSave(next){
+      if(next.duration!==prefs.duration||next.gap!==prefs.gap||JSON.stringify(next.days)!==JSON.stringify(prefs.days))selected.clear();
+      prefs=next;
+      if(page==='picker')picker();
+    },back:()=>setPage('picker')});
   shortcuts();
   tools();
   if(localStorage.getItem(key('used')))refresh();

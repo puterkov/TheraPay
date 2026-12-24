@@ -6,7 +6,7 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=archive1')","await loadVisits()");
+  .replace("await import('./visits/clinic.js?v=prefs1')","await loadVisits()");
 const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint='sandbox';
@@ -68,6 +68,7 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
    const request=JSON.parse(opts.body);
    assert.doesNotMatch(opts.body,/private|שם בדיקה|052-000|972520000002/);
    if(request.op==='create'){
+     assert.equal(request.hours,24);
      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.token));
      server.push({id:Buffer.from(digest).toString('hex'),patient:request.patient,reason:request.reason,slots:request.slots,status:'waiting',created:Date.now(),until:Date.now()+86400000});
    }
