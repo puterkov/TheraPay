@@ -74,3 +74,15 @@ test('office hours, extra slots, WhatsApp messages, client collision indicator',
  assert.ok(clashes(a,50,[{status:'waiting',slots:[a,b],duration:50}]));
  assert.ok(!clashes(b,50,[{status:'selected',answer:a,duration:50}]));
 });
+test('offer expiry is enforced by server and cannot change on retry',()=>{
+ const {create,advance,call}=fixture();
+ for(const hours of [0,73,1.5,'24',null])assert.ok(create({hours}).error);
+ const offer=create({hours:2}).offers[0];
+ assert.equal(offer.until-offer.created,7200000);
+ assert.equal(create({hours:48}).offers[0].until,offer.until);
+ advance(7199999);assert.ok(call('open',{token}).slots);
+ advance(1);assert.ok(call('reply',{token,answer:a}).error);
+});
+test('old clients default to 24 hours',()=>{
+ const offer=fixture().create().offers[0];assert.equal(offer.until-offer.created,86400000);
+});

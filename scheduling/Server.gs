@@ -74,6 +74,8 @@ function schedule_(request) {
     const offer=mine.find(o=>o.id===id);
     if(op==='create'){
       if(offer)return list();
+      const hours=req.hours===undefined?24:req.hours;
+      if(!Number.isInteger(hours)||hours<1||hours>72)return {error:'תוקף הקישור חייב להיות בין שעה ל־72 שעות.'};
       if(items.some(o=>o.id===id)||mine.length>=60||items.length>=350)return {error:'הגעתם למגבלת ההצעות בסנדבוקס.'};
       if(!['PAT-DEMO-1','PAT-DEMO-2'].includes(req.patient)||![0,1,2].includes(req.reason)||
          !Number.isInteger(req.duration)||req.duration<10||req.duration>180||
@@ -82,7 +84,7 @@ function schedule_(request) {
         return {error:'יש לבחור עד עשרה מועדים עתידיים בטווח של 120 ימים.'};
       if(req.slots.some(s=>occupied_(mine,'',s,req.duration,now)))return {error:'אחד המועדים חופף להצעה פעילה. בחרו שעה אחרת או בטלו את ההצעה הקודמת.'};
       const item={owner,id,patient:req.patient,reason:req.reason,duration:req.duration,slots:req.slots.slice().sort(),
-        created:now,until:now+86400000,status:'waiting'};
+        created:now,until:now+hours*3600000,status:'waiting'};
       save(item);mine.push(item);
       return list();
     }
