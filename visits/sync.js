@@ -1,7 +1,7 @@
 import {onboardingConfig} from '../onboarding-config.js';
 import {googleRequest,GOOGLE_SCOPES} from '../onboarding/google.js';
 import {passwordPolicyFiles} from '../onboarding/upgrade.js';
-import {validatePreferences} from './preferences.js?v=slots3';
+import {validatePreferences} from './preferences.js?v=live1';
 
 export function loadGoogle(){
   if(window.google?.accounts?.oauth2)return Promise.resolve();
@@ -15,7 +15,7 @@ export function loadGoogle(){
 }
 function authorize(){
   return new Promise((resolve,reject)=>{
-    const fail=()=>reject(Error('האישור לא הושלם. אפשר להמשיך לשמור במכשיר.'));
+    const fail=()=>reject(Error('אישור החשבון לא הושלם. אפשר לנסות שוב.'));
     const client=window.google.accounts.oauth2.initTokenClient({
       client_id:onboardingConfig.googleClientId,scope:GOOGLE_SCOPES.join(' '),
       callback:r=>r.access_token?resolve(r.access_token):fail(),error_callback:fail
@@ -89,11 +89,11 @@ export async function upgradePreferenceFiles(files,resources){
   }
   return preferenceFiles(files,resources);
 }
-export async function activateSync(endpoint,active,report){
+export async function activateSync(endpoint,active,report,live=false){
   const token=await authorize();
   const tag=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint))),x=>x.toString(16).padStart(2,'0')).join('');
-  if(tag!=='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881'||!active())throw Error('יש להתחבר לקליניקת הבדיקה.');
-  report('מאמת את גיליון הבדיקה…');
+  if(!active()||live===(tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881')||!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint))throw Error('יש להתחבר לקליניקה המתאימה.');
+  report('מאמת את גיליון הקליניקה…');
   const request=(path,options)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return googleRequest(token,path,options);};
   const account=await request('https://www.googleapis.com/oauth2/v3/userinfo');
   if(!account.email_verified||!account.email)throw Error('נדרש החשבון שבו הוקמה הקליניקה.');
@@ -102,7 +102,7 @@ export async function activateSync(endpoint,active,report){
   const found=await request('https://www.googleapis.com/drive/v3/files?q='+encodeURIComponent(q)+'&fields=files(id,appProperties),nextPageToken&pageSize=2');
   const file=found.files?.[0],marker=file?.appProperties;
   if(found.nextPageToken||found.files?.length!==1||!file.id||marker?.therapayPilot!=='v1'||marker.therapayDeploymentId!==deploymentId||!marker.therapayScriptId)
-    throw Error('לא נמצא גיליון בדיקה יחיד בחשבון הזה. בחרו את החשבון שבו הוקמה הקליניקה.');
+    throw Error('לא נמצא גיליון קליניקה תואם בחשבון הזה. בחרו את החשבון שבו הוקמה הקליניקה.');
   const base='https://script.googleapis.com/v1/projects/'+encodeURIComponent(marker.therapayScriptId);
   const project=await request(base);
   if(project.parentId!==file.id)throw Error('הסקריפט אינו שייך לגיליון שנבחר.');
@@ -110,21 +110,22 @@ export async function activateSync(endpoint,active,report){
   async function current(){
     const deployment=await request(path);
     if(deployment.deploymentId!==deploymentId||!deployment.entryPoints?.some(e=>e.webApp?.url===endpoint)||!Number.isInteger(deployment.deploymentConfig?.versionNumber))
-      throw Error('לא ניתן לאמת את כתובת קליניקת הבדיקה.');
+      throw Error('לא ניתן לאמת את כתובת הקליניקה.');
     return deployment.deploymentConfig;
   }
   const config=await current(),version=config.versionNumber;
   const published=await request(base+'/content?versionNumber='+version);
-  const updated=await upgradePreferenceFiles(published.files,{spreadsheetId:file.id,ownerEmail:account.email});
+  const patch=live?(await import('./production.js?v=live1')).liveFiles:upgradePreferenceFiles;
+  const updated=await patch(published.files,{spreadsheetId:file.id,ownerEmail:account.email});
   if(canonical(updated)===canonical(published.files))return;
   const changed=()=>Error('יש שינויים נוספים בסקריפט. הסנכרון נעצר כדי לשמור עליהם.');
   const head=async()=>canonical((await request(base+'/content')).files);
   const original=await head();
   if(original!==canonical(published.files)&&original!==canonical(updated))throw changed();
-  report('מפעיל סנכרון בקליניקת הבדיקה…');
+  report(live?'מפעיל תיאום פגישות בקליניקה…':'מפעיל סנכרון בקליניקת הבדיקה…');
   if(original!==canonical(updated))await request(base+'/content',{method:'PUT',body:{files:updated}});
   if(await head()!==canonical(updated))throw changed();
-  const next=await request(base+'/versions',{method:'POST',body:{description:'TheraPay sandbox visit preferences v2'}});
+  const next=await request(base+'/versions',{method:'POST',body:{description:live?'TheraPay private scheduling v1':'TheraPay sandbox visit preferences v2'}});
   if(!Number.isInteger(next.versionNumber)||canonical((await request(base+'/content?versionNumber='+next.versionNumber)).files)!==canonical(updated))throw changed();
   if((await current()).versionNumber!==version)throw changed();
   await request(path,{method:'PUT',body:{deploymentConfig:{scriptId:marker.therapayScriptId,versionNumber:next.versionNumber,manifestFileName:config.manifestFileName||'appsscript',description:config.description||'TheraPay onboarding pilot'}}});

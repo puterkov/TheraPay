@@ -12,14 +12,14 @@ export function settingsCard(id,title,description,icon){
     '<span><strong>'+title+'</strong><small id="visit-'+id+'-description">'+description+'</small></span></summary>';
 }
 
-export function mountSettings({$,esc,clinic,configured,money,endpoint,signal,active,setRemember,signatureChanged}){
+export function mountSettings({$,esc,live=false,clinic,configured,money,endpoint,signal,active,setRemember,signatureChanged}){
   const root=$('visit-preferences'),login=$('settings-form');
-  const name=esc(clinic.clinicName||'קליניקת בדיקה');
+  const name=esc(clinic.clinicName||(live?'הקליניקה שלי':'קליניקת בדיקה'));
   const rate=Number(clinic.defaultRate);
   const price=rate>0?esc(money(rate)):'לא הוגדר';
   root.insertAdjacentHTML('afterbegin',
-    settingsCard('profile','פרטי הקליניקה',name+' · סנדבוקס','clinic')+
-    '<dl><dt>שם הקליניקה</dt><dd>'+name+'</dd><dt>סביבה</dt><dd>סנדבוקס</dd><dt>אזור זמן</dt><dd>ישראל</dd></dl></details>');
+    settingsCard('profile','פרטי הקליניקה',live?name:name+' · סנדבוקס','clinic')+
+    '<dl><dt>שם הקליניקה</dt><dd>'+name+'</dd>'+(live?'':'<dt>סביבה</dt><dd>סנדבוקס</dd>')+'<dt>אזור זמן</dt><dd>ישראל</dd></dl></details>');
   root.insertAdjacentHTML('beforeend',
     settingsCard('payment','הגדרות תשלום','תעריף ברירת מחדל וחתימה להודעה','payment')+
     '<form id="visit-payment-form"><dl><dt>תעריף ברירת מחדל</dt><dd>'+price+'</dd><dt>Morning</dt><dd>'+(configured?'מוגדר':'לא מוגדר')+'</dd></dl>'+

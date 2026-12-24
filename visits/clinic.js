@@ -1,6 +1,6 @@
 import {phoneForWhatsApp,money} from '../domain.js?v=onboarding-pilot';
-import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js?v=slots3';
-import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js?v=slots3';
+import {readPreferences, messageText, mountPreferences, lifetime} from './preferences.js?v=live1';
+import { labelDate, labelSlot, reasons, israelNow, weekSlots, plusDays, clashes, scheduleCall} from './shared.js?v=live1';
 
 // The private patient association stays in this browser. The trial service
 // only receives the sandbox placeholder, availability and random capabilities.
@@ -20,38 +20,41 @@ export function visitNumber(value){
     return number;
   }catch{return '';}
 }
-export async function initVisits({$,esc,state,view,today,active,signal,endpoint,request,openSettings,setRemember}){
-  const root=$('visits'),prefix='THERAPAY_VISIT_SB1_';
+export async function initVisits({$,esc,state,view,today,active,live=false,tag,signal,endpoint,request,openSettings,setRemember}){
+  if(live&&(state.environment!=='production'||state.clinicSettings?.liveVisits!==1||!request||!active()))throw Error('תיאום הפגישות אינו פעיל בקליניקה.');
+  const root=$('visits'),prefix=live?'THERAPAY_LIVE_'+tag+'_':'THERAPAY_VISIT_SB1_';
   const listen=(node,event,fn)=>node.addEventListener(event,(...args)=>{if(active())return fn(...args);},{signal});
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
-  const owner=localStorage.getItem(prefix+'owner')||random();
-  localStorage.setItem(prefix+'owner',owner);
+  const owner=live?'':localStorage.getItem(prefix+'owner')||random();
+  if(!live)localStorage.setItem(prefix+'owner',owner);
   const key=k=>prefix+owner+'_'+k;
-  let prefs=readPreferences(localStorage.getItem(key('prefs')),state.clinicSettings?.visitPrefs);
+  let prefs=readPreferences(live?null:localStorage.getItem(key('prefs')),state.clinicSettings?.visitPrefs);
   const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name,number:visitNumber(p.phone)}));
-  if(!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
-  const aliases=await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
+  if(!live&&!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
+  const aliases=live?[]:await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
   if(!active())return;
   const person=id=>people.find(p=>p.id===id);
   function localPatient(o){
     return people[aliases.indexOf(localStorage.getItem(key('ref_'+o.id)))];
   }
-  const attach=rows=>rows.map(o=>({...o,patient:localPatient(o)?.id}));
-  let patientId=people[0].id,reason=0,start=today(),selected=new Set(),offers=[],busy=false,loading=false,epoch=0;
+  const attach=rows=>live?rows:rows.map(o=>({...o,patient:localPatient(o)?.id}));
+  let patientId=live?'':people[0]?.id||'',reason=0,start=today(),selected=new Set(),offers=[],busy=false,loading=false,epoch=0;
   let page='picker',currentId='',draft='',lastRequest=null;
-  const labels={waiting:'ממתינה לתשובה',selected:'ממתין לעדכון ביומן',logged:'עודכן ביומן',confirmed:'סומן כנשלח',declined:'אין מועד מתאים',expired:'פג תוקף',cancelled:'בוטל'};
+  const labels={archived:'הועבר לארכיון',waiting:'ממתינה לתשובה',selected:'ממתין לעדכון ביומן',logged:'עודכן ביומן',confirmed:'סומן כנשלח',declined:'אין מועד מתאים',expired:'פג תוקף',cancelled:'בוטל'};
   const button=(cmd,text,style='secondary',props='')=>'<button type="button" data-visit="'+cmd+'" class="'+style+'" '+props+'>'+text+'</button>';
   const dateTime=t=>new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
   const short=d=>d.slice(5,10).split('-').reverse().join('/');
   const wlink=(number,t)=>'https://wa.me/'+number+'?text='+encodeURIComponent(t);
-  const url=t=>new URL('./visits/choose.html#visit='+t,location.href).href;
-  const action=(op,props={})=>scheduleCall({owner,op,...props});
+  const url=t=>new URL(live?'./visits/appointment.html#d='+endpoint.split('/').at(-2)+'&t='+t:'./visits/choose.html#visit='+t,location.href).href;
+  const action=(op,props={})=>live?request('clinicVisits',{op,...props}):scheduleCall({owner,op,...props});
+  const linkToken=o=>live?o.token:localStorage.getItem(key(o.id));
+  const unknown=live?'מטופל שאינו פעיל':'מטופל מהבדיקה';
   const note=(s,err=false)=>{
     const box=$('visit-status');box.textContent=s;box.hidden=!s;box.classList.toggle('error',err);
   };
   const body=$('visit-body');
-  const archived=o=>['logged','confirmed','expired','cancelled'].includes(o.status);
-  const message=(o,link)=>messageText(prefs,{index:link?o.reason:3,link,name:person(o.patient)?.name||'',slot:o.answer,
+  const archived=o=>['archived','logged','confirmed','expired','cancelled'].includes(o.status);
+  const message=(o,link)=>messageText(prefs,{live,index:link?o.reason:3,link,name:person(o.patient)?.name||'',slot:o.answer,
     hours:Math.round((o.until-o.created)/3600000)||prefs.hours,signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||''});
   const confirmation=o=>message(o,'');
   function tools(){
@@ -65,6 +68,10 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     page=next;note('');view('visits');draw();
   }
   function picker(){
+    if(!people.length){
+      body.innerHTML='<div class="panel"><h2>תיאום פגישה</h2><p>כדי להציע מועדים יש להוסיף מטופל פעיל לקליניקה.</p>'+button('prefs','שעות והודעות')+'</div>';
+      return;
+    }
     const now=israelNow(),end=plusDays(start,6);
     const rows=weekSlots(start,prefs,now,[...selected]).map(([d,slots])=>{
       const btns=slots.map(s=>{
@@ -78,7 +85,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     const outside=[...selected].filter(s=>s.slice(0,10)<start||s.slice(0,10)>end);
     const total=selected.size;
     body.innerHTML='<div class="panel"><div class="visit-wrap"><h2>תיאום פגישה</h2>'+button('prefs','שעות והודעות','quiet')+'</div>'+
-      '<label class="field">מטופל קיים<select id="visit-person">'+people.map(p=>'<option value="'+esc(p.id)+'" '+(patientId===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+      '<label class="field">מטופל קיים<select id="visit-person">'+(live?'<option value="">בחירת מטופל</option>':'')+people.map(p=>'<option value="'+esc(p.id)+'" '+(patientId===p.id?'selected':'')+'>'+esc(p.name)+(live&&p.number?' · '+p.number.slice(-4):'')+'</option>').join('')+'</select></label>'+
       '<div class="visit-actions">'+reasons.map((r,i)=>button('reason:'+i,r,'secondary','aria-pressed="'+(reason===i)+'"')).join('')+'</div>'+
       '<p class="visit-muted">סמנו מועדים פנויים לפי היומן הפיזי. שעות עם קו שמורות להצעה אחרת. כל השעות לפי שעון ישראל.</p>'+
       '<div class="visit-wrap"><strong dir="ltr">'+short(start)+' – '+short(end)+'</strong><div>'+
@@ -98,15 +105,15 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
       ? '<p class="visit-muted">ההודעה תיפתח ב־WhatsApp למספר <bdi dir="ltr">+'+number+'</bdi>. השליחה ידנית.</p>'
       : '<p class="notice error" role="alert">אין מספר טלפון תקין למטופל הזה. יש לעדכן את המספר בכרטיס המטופל ולפתוח שוב את ההודעה.</p>';
     const final=o.status==='logged';
-    const token=localStorage.getItem(key(o.id));
+    const token=linkToken(o);
     if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
     const link=final?'':url(token);
     if(!draft)draft=final?confirmation(o):message(o,link);
     const open=number
       ? '<a id="visit-wa" data-number="'+number+'" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(number,draft))+'">פתיחה ב־WhatsApp ↗</a>'
       : '<button type="button" disabled>פתיחה ב־WhatsApp</button>';
-    body.innerHTML='<div class="panel"><h2>'+(final?'אישור סופי':'הצעת מועדים')+' · '+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2>'+
-      recipient+
+    body.innerHTML='<div class="panel"><h2>'+(final?'אישור סופי':'הצעת מועדים')+' · '+esc(person(o.patient)?.name||unknown)+'</h2>'+
+      recipient+(live&&!final?'<p class="visit-muted">כל מי שיקבל את הקישור יוכל לבחור מועד פעם אחת. בדקו את שם המטופל ואת המספר לפני השליחה.</p>':'')+
       '<label class="field">נוסח ההודעה<textarea id="visit-text" dir="rtl">'+esc(draft)+'</textarea></label>'+
       '<div class="visit-actions">'+open+
       (final?button('confirm:'+o.id,'שלחתי את האישור'):'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer" class="button secondary">פתיחה כמטופל ↗</a>'+button('copy','העתקת הקישור'))+'</div>'+
@@ -118,17 +125,18 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     const rows=offers.filter(o=>archived(o)===inArchive).map(o=>{
       const status=o.status,closed=archived(o);
       const ops=[];
-      if(status==='waiting'&&localStorage.getItem(key(o.id)))ops.push(button('message:'+o.id,'הודעה וקישור',''));
+      if(status==='waiting'&&linkToken(o))ops.push(button('message:'+o.id,'הודעה וקישור',''));
+      if(live&&status==='declined')ops.push(button('file:'+o.id,'העברה לארכיון','quiet'));
       if(status==='selected')ops.push(button('log:'+o.id,'עדכנתי ביומן',''));
       if(status==='logged')ops.push(button('message:'+o.id,'פתיחת האישור',''),button('confirm:'+o.id,'שלחתי את האישור','quiet'));
       if(status==='waiting'||status==='selected')ops.push(button('cancel:'+o.id,'ביטול ההצעה','quiet'));
       if((status==='declined'||closed)&&person(o.patient))ops.push(button('again:'+o.id,'הצעה חדשה','secondary'));
       const heading=o.answer&&o.answer!=='none'?labelSlot(o.answer):status==='declined'?'אף מועד לא מתאים':o.slots.map(s=>short(s)+' בשעה '+s.slice(11)).join(' · ');
       const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.')+' לאחר העדכון ייפתח WhatsApp לשליחת האישור.' :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
-      return '<article class="panel visit-item '+(closed?'closed':'')+'"><div class="visit-wrap"><h2>'+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2><span class="chip '+(closed?'closed':'')+'">'+labels[status]+'</span></div><span class="visit-muted">'+reasons[o.reason]+' · '+dateTime(o.created)+'</span><div class="chosen">'+esc(heading)+'</div><div class="visit-muted">'+detail+'</div><div class="visit-actions">'+ops.join('')+'</div></article>';
+      return '<article class="panel visit-item '+(closed?'closed':'')+'"><div class="visit-wrap"><h2>'+esc(person(o.patient)?.name||unknown)+'</h2><span class="chip '+(closed?'closed':'')+'">'+labels[status]+'</span></div><span class="visit-muted">'+reasons[o.reason]+' · '+dateTime(o.created)+'</span><div class="chosen">'+esc(heading)+'</div><div class="visit-muted">'+detail+'</div><div class="visit-actions">'+ops.join('')+'</div></article>';
     }).join('');
     const heading=inArchive?'ארכיון תיאומי פגישות':'עדכונים לתיאום פגישות';
-    const details=inArchive?'בסנדבוקס ההצעות נשמרות שבעה ימים ממועד יצירתן.':'עדכון היומן אינו יוצר חיוב או רישום טיפול.';
+    const details=inArchive?(live?'התיאומים נשמרים בגיליון הפרטי של הקליניקה.':'בסנדבוקס ההצעות נשמרות שבעה ימים ממועד יצירתן.'):'עדכון היומן אינו יוצר חיוב או רישום טיפול.';
     const empty=inArchive?'אין תיאומים בארכיון.':'אין עדכונים פתוחים.';
     body.innerHTML='<div class="visit-wrap"><h2>'+heading+'</h2><div class="visit-actions">'+
       (inArchive?button('updates','חזרה לעדכונים'):button('archive','ארכיון'))+button('refresh','רענון','quiet')+
@@ -206,7 +214,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     const arr=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
     return Array.from(new Uint8Array(arr),x=>x.toString(16).padStart(2,'0')).join('');
   }
-  function reset(id=people[0].id,why=0){
+  function reset(id=live?'':people[0]?.id||'',why=0){
     patientId=id;reason=why;start=today();selected.clear();draft='';lastRequest=null;setPage('picker');refresh();
   }
   function toggle(slot){
@@ -226,7 +234,10 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     }
   });
   listen(root,'change',e=>{
-    if(e.target.id==='visit-person')patientId=e.target.value;
+    if(e.target.id==='visit-person'){
+      patientId=e.target.value;
+      if(live)note('');
+    }
   });
   listen(root,'submit',e=>{
     e.preventDefault();if(busy)return;
@@ -247,7 +258,7 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     const o=offers.find(x=>x.id===id);
     note('');
     try{
-      if(op==='new')reset(id||people[0].id);
+      if(op==='new')reset(id||undefined);
       if(op==='again')reset(o.patient,o.reason);
       if(op==='updates'||op==='archive'){setPage(op);refresh(true);}
       if(op==='refresh')refresh(true);
@@ -257,22 +268,28 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
       if(op==='slot'){toggle(id);picker();}
       if(op==='next'||op==='prev'){start=plusDays(start,op==='next'?7:-7);picker();}
       if(op==='create'){
-        const payload={...trialPayload(reason,selected,prefs.duration),hours:prefs.hours};
-        const alias=aliases[people.findIndex(p=>p.id===patientId)];
-        if(!alias)throw Error('יש לבחור מטופל מהרשימה.');
+        const payload=live?{patient:patientId,reason,slots:[...selected].sort(),duration:prefs.duration,hours:prefs.hours}:{...trialPayload(reason,selected,prefs.duration),hours:prefs.hours};
+        const alias=live?person(patientId)?.id:aliases[people.findIndex(p=>p.id===patientId)];
+        if(!alias){
+          if(live){$('visit-person').focus();$('visit-person').scrollIntoView({block:'center'});}
+          throw Error('יש לבחור מטופל מהרשימה.');
+        }
         const fingerprint=JSON.stringify([alias,payload]);
         if(lastRequest?.fingerprint!==fingerprint)lastRequest={fingerprint,token:random()};
         const token=lastRequest.token;
-        localStorage.setItem(key('used'),'1');
         target.disabled=true;
-        const ref=await tokenId(token);
-        if(!active())return;
-        localStorage.setItem(key('ref_'+ref),alias);
-        localStorage.setItem(key(ref),token);
+        if(!live){
+          localStorage.setItem(key('used'),'1');
+          const ref=await tokenId(token);
+          if(!active())return;
+          localStorage.setItem(key('ref_'+ref),alias);
+          localStorage.setItem(key(ref),token);
+        }
         await mutate('create',{...payload,token});
         target.disabled=false;
       }
       if(op==='message'){currentId=id;draft='';setPage('compose');}
+      if(live&&op==='file'&&o?.status==='declined')await mutate('archive',{id});
       if(op==='log'&&o?.status==='selected')await mutate(op,{id});
       if(op==='confirm'&&o?.status==='logged')await mutate(op,{id});
       if(op==='cancel'&&window.confirm('לבטל את ההצעה ולסגור את הקישור?'))await mutate('cancel',{id,expected:o.status});
@@ -283,12 +300,12 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
       }
     }catch(err){if(active())note(err.message,true);}
   });
-  const refreshIfNeeded=()=>{if(!document.hidden&&localStorage.getItem(key('used')))refresh();};
+  const refreshIfNeeded=()=>{if(!document.hidden&&(live||localStorage.getItem(key('used'))))refresh();};
   listen(window,'focus',refreshIfNeeded);
   listen(document,'visibilitychange',refreshIfNeeded);
   const timer=setInterval(()=>{if(active()&&!document.hidden&&['dashboard','visits'].includes(state.view)&&offers.some(o=>o.status==='waiting'))refresh();},18000);
   const css=document.createElement('link');
-  css.rel='stylesheet';css.href='./visits/style.css?v=slots3';document.head.append(css);
+  css.rel='stylesheet';css.href='./visits/style.css?v=live1';document.head.append(css);
   function shortcuts(){
     for(const edit of document.querySelectorAll('[data-edit-patient]')){
       const id=edit.dataset.editPatient;
@@ -308,9 +325,9 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     clearInterval(timer);observer.disconnect();css.remove();body.inert=false;
     document.querySelectorAll('.visit-patient').forEach(b=>b.remove());
   },{once:true});
-  if(request)mountPreferences({$,esc,prefs,endpoint,request,active,signal,remote:state.clinicSettings?.visitPrefs,
+  if(request)mountPreferences({$,esc,live,prefs,endpoint,request,active,signal,remote:state.clinicSettings?.visitPrefs||(live?{error:true}:undefined),
     clinic:state.clinicSettings,configured:state.morningConfigured,money,setRemember,
-    storageKey:key('prefs'),signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||'',
+    storageKey:live?null:key('prefs'),signature:localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings?.clinicName||'',
     onSave(next){
       if(next.duration!==prefs.duration||next.gap!==prefs.gap||JSON.stringify(next.days)!==JSON.stringify(prefs.days))selected.clear();
       prefs=next;
@@ -318,5 +335,5 @@ export async function initVisits({$,esc,state,view,today,active,signal,endpoint,
     },back:()=>setPage('picker')});
   shortcuts();
   tools();
-  if(localStorage.getItem(key('used')))refresh();
+  if(live||localStorage.getItem(key('used')))refresh();
 }

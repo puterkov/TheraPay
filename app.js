@@ -68,11 +68,12 @@ function setAppLoading(loading){
   $('app-shell').setAttribute('aria-busy',String(loading));
 }
 
-// Mount the scheduling trial only after a successful, matching clinic login.
+// Choose a scheduler only after a successful login and explicit environment check.
 let visitSession=null;
 function clearVisitSession(){
   visitSession?.abort();
   visitSession=null;
+  $('visit-sandbox').hidden=true;
   $('visit-home').hidden=true;
   $('visit-home').innerHTML='';
   $('visit-tools').innerHTML='';
@@ -83,19 +84,28 @@ function clearVisitSession(){
   if(state.view==='visits')view('dashboard');
 }
 async function mountVisitSession(endpoint){
-  if(demo||!state.connected||state.environment!=='sandbox'||!endpoint||!globalThis.crypto?.subtle)return;
+  const env=state.environment,live=env==='production';
+  if(demo||!state.connected||(!live&&env!=='sandbox')||!endpoint||!globalThis.crypto?.subtle)return;
+  if(live&&!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint))return;
   const session=new AbortController();
   visitSession=session;
-  const active=()=>!session.signal.aborted&&state.connected&&state.environment==='sandbox'&&apiUrl()===endpoint;
+  const active=()=>!session.signal.aborted&&state.connected&&state.environment===env&&apiUrl()===endpoint;
   try{
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint));
     const tag=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-    if(!active()||tag!=='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881')return;
-    const {initVisits}=await import('./visits/clinic.js?v=slots3');
+    const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
+    if(!active()||isTrial===live)return;
+    if(live&&state.clinicSettings?.liveVisits!==1){
+      const {offerActivation}=await import('./visits/activation.js?v=live1');
+      if(active())offerActivation({$,active,endpoint,signal:session.signal,openSettings:()=>openDialog('settings'),check:()=>api('visitVersion'),reload:()=>load()});
+      return;
+    }
+    $('visit-sandbox').hidden=live;
+    const {initVisits}=await import('./visits/clinic.js?v=live1');
     if(!active())return;
-    await initVisits({$,esc,state,view,today,active,signal:session.signal,endpoint,request:(...args)=>api(...args),openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
+    await initVisits({$,esc,state,view,today,active,live,tag,signal:session.signal,endpoint,request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
   }catch{
-    if(active())notice('טעינת תיאום הפגישות בסנדבוקס נכשלה. נסו לרענן את הדף.',true);
+    if(active())notice('טעינת תיאום הפגישות נכשלה. נסו לרענן את הדף.',true);
   }
 }
 async function load(options={}) {

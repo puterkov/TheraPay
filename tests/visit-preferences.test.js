@@ -89,7 +89,7 @@ test('settings form saves edited hours and messages without calling Google or se
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{setItem:(key,value)=>cache=value}});
  t.after(()=>{Object.defineProperty(globalThis,'localStorage',{configurable:true,value:old});});
  $('visit-config').querySelectorAll=()=>mockDayInputs(inputs);
- mountPreferences({$,esc:String,active:()=>true,prefs:initial,onSave:v=>saved=v,request:()=>assert.fail()});
+ mountPreferences({$,storageKey:'prefs',esc:String,active:()=>true,prefs:initial,onSave:v=>saved=v,request:()=>assert.fail()});
  assert.match($('visit-preferences').innerHTML,/הודעות WhatsApp/);
  inputs.text3.value='ניפגש {תאריך} בשעה {שעה}';events['visit-configinput']();
  assert.match($('visit-preview-3').textContent,/ניפגש .*16:30/);
@@ -97,10 +97,10 @@ test('settings form saves edited hours and messages without calling Google or se
  assert.equal(saved.hours,7);assert.equal(saved.templates[3],inputs.text3.value);
  assert.deepEqual(JSON.parse(cache),saved);
 });
-test('owner activation verifies the published files and preserves unpublished edits',async t=>{
+for(const live of [false,true])test('owner activation verifies published files and preserves unpublished edits for '+(live?'production':'sandbox'),async t=>{
  const inject=(k,value)=>{const old=Object.getOwnPropertyDescriptor(globalThis,k);Object.defineProperty(globalThis,k,{configurable:true,value});t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k];});};
- const tag=readFileSync('app.js','utf8').match(/tag!=='([a-f0-9]{64})'/)[1];
- inject('crypto',{subtle:{digest:async()=>Buffer.from(tag,'hex')}});
+ const tag=readFileSync('app.js','utf8').match(/tag==='([a-f0-9]{64})'/)[1];
+ inject('crypto',{subtle:{digest:async()=>Buffer.from(live?'0'.repeat(64):tag,'hex')}});
  inject('window',{google:{accounts:{oauth2:{initTokenClient:opts=>({requestAccessToken:()=>opts.callback({access_token:'mock'})})}}}});
  const endpoint='https://script.google.com/macros/s/only-test/exec';
  let writes=[],version=1,head=[...original,{name:'Draft',type:'SERVER_JS',source:'// changed'}];
@@ -125,13 +125,13 @@ test('owner activation verifies the published files and preserves unpublished ed
    }else assert.fail('unexpected request');
    return {ok:true,json:async()=>structuredClone(data)};
  });
- const run=()=>activateSync(endpoint,()=>true,()=>{});
+ const run=()=>activateSync(endpoint,()=>true,()=>{},live);
  await assert.rejects(run,/שינויים נוספים/);
  assert.deepEqual(writes,[]);
  head=original;await run();await run();
  assert.deepEqual(writes,['content','versions','only-test']);
  assert.equal(version,2);
- assert.deepEqual(versions[2],preferenceFiles(original,resources));
+ assert.deepEqual(versions[2],live?(await import('../visits/production.js')).liveFiles(original,resources):preferenceFiles(original,resources));
 });
 test('sandbox settings directory restores login controls on exit and saves payment signature separately',t=>{
  const controller=new AbortController(),nodes={},events={},store=new Map(),restored=[];

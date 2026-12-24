@@ -1,6 +1,6 @@
-import {dayEditor,mountHours} from './hours.js?v=slots3';
-import {settingsCard, mountSettings} from './settings.js?v=settings2';
-import {defaults,labelDate,reasons} from './shared.js?v=slots3';
+import {dayEditor,mountHours} from './hours.js?v=live1';
+import {settingsCard, mountSettings} from './settings.js?v=live1';
+import {defaults,labelDate,reasons} from './shared.js?v=live1';
 
 const titles=[...reasons,'אישור אחרי עדכון היומן'];
 const intro=[
@@ -58,13 +58,13 @@ export function readPreferences(local,remote){
   try{return validatePreferences({...initial,...JSON.parse(local)});}catch{return initial;}
 }
 export const lifetime=n=>n===1?'שעה אחת':n===2?'שעתיים':n+' שעות';
-export function messageText(prefs,{index,name,link,slot,signature,hours=prefs.hours}){
+export function messageText(prefs,{index,name,link,slot,signature,live=false,hours=prefs.hours}){
   const vars={שם:name,קישור:link,חתימה:prefs.signature||signature,תוקף:lifetime(hours),תאריך:slot?labelDate(slot):'',שעה:slot?.slice(11)};
   const banner=index===3?'בדיקת TheraPay · אישור לדוגמה בלבד':'בדיקת TheraPay · ללא קביעת פגישה אמיתית';
-  return banner+'\n'+prefs.templates[index].replace(/\{([^{}]+)\}/g,(_,k)=>Object.hasOwn(vars,k)?vars[k]||'':'').trim();
+  return (live?'':banner+'\n')+prefs.templates[index].replace(/\{([^{}]+)\}/g,(_,k)=>Object.hasOwn(vars,k)?vars[k]||'':'').trim();
 }
 
-export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey,active,signal,signature,onSave,back,clinic,configured,money,setRemember}){
+export function mountPreferences({$,esc,live=false,prefs,remote,endpoint,request,storageKey,active,signal,signature,onSave,back,clinic,configured,money,setRemember}){
   const root=$('visit-preferences');
   const number=(name,title,min,max)=>'<label>'+title+'<input type="number" inputmode="numeric" min="'+min+'" max="'+max+'" name="'+name+'" value="'+prefs[name]+'"></label>';
   root.innerHTML='<form id="visit-config" novalidate>'+
@@ -88,9 +88,13 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
     '<p class="visit-muted">הפעלה חד־פעמית בחשבון Google שבו הוקמה הקליניקה. האישור יעדכן את הסקריפט הפרטי של קליניקת הבדיקה ויוסיף לשונית הגדרות בגיליון בשמירה הראשונה. ההגדרות ייטענו במכשירים אחרים בכניסה או ברענון.</p>'+
     '<button type="button" id="visit-enable" class="secondary" disabled>הפעלה ושמירה דרך Google</button></details>'+
     '</form>';
+  if(live){
+    $('visit-connect').replaceChildren();
+    $('visit-connect').hidden=true;
+  }
   let directory;
   if(clinic){
-    directory=mountSettings({$,esc,clinic,configured,money,endpoint,signal,active,setRemember,signatureChanged:value=>{
+    directory=mountSettings({$,esc,live,clinic,configured,money,endpoint,signal,active,setRemember,signatureChanged:value=>{
       signature=value||clinic.clinicName||'';
       f.signature.placeholder=signature||'שם המטפלת';
       preview();
@@ -105,8 +109,8 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
     directory?.status(text,error,dirty);
   };
   function storage(){
-    const upgrade=remote&&!remote.error&&remote.schema!==2;
-    $('visit-connect').hidden=!!remote&&!upgrade;
+    const upgrade=!live&&remote&&!remote.error&&remote.schema!==2;
+    $('visit-connect').hidden=live||!!remote&&!upgrade;
     if(upgrade){
       $('visit-connect').querySelector('summary').textContent='עדכון הסנכרון למספר טווחים ביום';
       enable.textContent='עדכון ושמירה דרך Google';
@@ -122,7 +126,7 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
   function preview(){
     hoursEditor.update();
     const sample=collect();
-    titles.forEach((_,index)=>$('visit-preview-'+index).textContent=messageText(sample,{index,name:'נועה',signature:signature||'',link:'https://example.org/visit',slot:'2030-06-04T16:30',hours:sample.hours||24}));
+    titles.forEach((_,index)=>$('visit-preview-'+index).textContent=messageText(sample,{live,index,name:'נועה',signature:signature||'',link:'https://example.org/visit',slot:'2030-06-04T16:30',hours:sample.hours||24}));
   }
   function changed(){dirty=true;report('יש שינויים שטרם נשמרו.');preview();}
   form.addEventListener('input',changed,{signal});
@@ -144,7 +148,7 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
       if(data.visitPrefs?.revision!==remote.revision+1)throw Error(conflict);
       remote=data.visitPrefs;
     }
-    try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{if(!remote)throw Error('השמירה במכשיר נכשלה. בדקו שיש מקום פנוי.');}
+    try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(next));}catch{if(!remote)throw Error('השמירה במכשיר נכשלה. בדקו שיש מקום פנוי.');}
     prefs=next;dirty=false;onSave(next);storage();report(remote?'הגדרות התיאום נשמרו בגיליון ✓':'הגדרות התיאום נשמרו במכשיר ✓');
   }
   async function run(fn){
@@ -160,10 +164,11 @@ export function mountPreferences({$,esc,prefs,remote,endpoint,request,storageKey
   }
   form.addEventListener('submit',e=>{e.preventDefault();run(()=>save(validatePreferences(collect())));},{signal});
   $('visit-back').addEventListener('click',()=>{if(dirty)report('שמרו את השינויים לפני המעבר לתיאום.',true);else back();},{signal});
+  if(live){storage();preview();return;}
   $('visit-connect').addEventListener('toggle',async e=>{
     if(!e.target.open||remote?.schema===2||remote?.error||activate)return;
     try{
-      const module=await import('./sync.js?v=slots3');
+      const module=await import('./sync.js?v=live1');
       await module.loadGoogle();
       if(active()){activate=module.activateSync;enable.disabled=false;}
     }catch{if(active())report('לא ניתן לטעון את Google. סגרו ופתחו שוב את אזור הסנכרון.',true);}

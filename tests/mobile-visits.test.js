@@ -6,20 +6,22 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=slots3')","await loadVisits()");
-const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
+  .replace("await import('./visits/clinic.js?v=live1')","await loadVisits()")
+  .replace("await import('./visits/activation.js?v=live1')","await loadActivation()");
+const approved=source.match(/tag==='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
-  let calls=0,opened,endpoint='sandbox';
+  let calls=0,opened,endpoint=env==='production'?'https://script.google.com/macros/s/LIVE/exec':'sandbox';
+  const start=endpoint;
   const el={},state={connected:true,environment:env,view:'visits'};
   const ctx={state,view:v=>state.view=v,esc:String,today:()=>'',demo:false,AbortController,TextEncoder,
     apiUrl:()=>endpoint,$:k=>el[k]??={},notice:()=>assert.fail('unexpected notice'),
     crypto:{subtle:{digest:async()=>Buffer.from(matches?approved:'0'.repeat(64),'hex')}},
-    loadVisits:async()=>{calls++;return {initVisits:async opts=>{opened=opts;}}}};
+    loadActivation:async()=>({offerActivation:()=>el.setup=true}),loadVisits:async()=>{calls++;return {initVisits:async opts=>{opened=opts;}}}};
   vm.createContext(ctx);
   vm.runInContext(session,ctx);
-  return {ctx,el,load:()=>ctx.mountVisitSession('sandbox'),calls:()=>calls,opened:()=>opened,change:()=>endpoint='elsewhere'};
+  return {ctx,el,load:()=>ctx.mountVisitSession(start),calls:()=>calls,opened:()=>opened,change:()=>endpoint='elsewhere'};
 }
-test('only an authenticated match with explicit sandbox can load scheduling',async()=>{
+test('sandbox stays restricted and a trial deployment cannot enable production',async()=>{
   for(const env of ['production','',undefined,'SANDBOX',null]){
     const f=fixture();f.ctx.state.environment=env;await f.load();assert.equal(f.calls(),0);
   }
@@ -30,6 +32,15 @@ test('only an authenticated match with explicit sandbox can load scheduling',asy
   ok.change();assert.equal(ok.opened().active(),false);
   ok.ctx.clearVisitSession();assert.equal(ok.opened().signal.aborted,true);
   assert.ok(ok.el['visit-home'].hidden);assert.equal(ok.ctx.state.view,'dashboard');
+});
+test('all authenticated production clinics use private scheduling or owner activation',async()=>{
+  const fresh=fixture('production',false);
+  fresh.ctx.state.clinicSettings={liveVisits:1};
+  await fresh.load();assert.equal(fresh.calls(),1);assert.equal(fresh.opened().live,true);
+  fresh.change();assert.equal(fresh.opened().active(),false);
+  const old=fixture('production',false);await old.load();assert.equal(old.calls(),0);assert.equal(old.el.setup,true);
+  const wrong=fixture('production',true);wrong.ctx.state.clinicSettings={liveVisits:1};
+  await wrong.load();assert.equal(wrong.calls(),0);assert.equal(wrong.el.setup,undefined);
 });
 test('disconnect during setup invalidates a pending load',async()=>{
   const f=fixture();const pending=f.load();f.ctx.clearVisitSession();await pending;assert.equal(f.calls(),0);
