@@ -2,11 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {trialPayload} from '../visits/clinic.js';
+import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js')","await loadVisits()");
+  .replace("await import('./visits/clinic.js?v=wa2')","await loadVisits()");
 const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint='sandbox';
@@ -51,8 +51,8 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  const {today}=await import('../domain.js');
  const {plusDays}=await import('../visits/shared.js');
  const controller=new AbortController(),store=new Map(),els={},handlers={};
- const $=id=>els[id]??={addEventListener(){},querySelector(){return null;},classList:{toggle(){}}};
- const state={view:'dashboard',patients:[{id:'patient-private-id',name:'שם בדיקה',phone:'phone-private'}]};
+ const $=id=>els[id]??={addEventListener(k,f){handlers[id+k]=f},querySelector(){return null;},classList:{toggle(){}}};
+ const state={view:'dashboard',patients:[{id:'other',name:'אחר',phone:'0500000001'},{id:'patient-private-id',name:'שם בדיקה',phone:'052-000-0002'}]};
  const slot=plusDays(today(),2)+'T09:00';
  const server=[];
  t.after(()=>controller.abort());
@@ -64,11 +64,12 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  inject('MutationObserver',class {observe(){} disconnect(){}});
  inject('fetch',async(url,opts)=>{
    const request=JSON.parse(opts.body);
-   assert.doesNotMatch(opts.body,/private|שם בדיקה/);
+   assert.doesNotMatch(opts.body,/private|שם בדיקה|052-000|972520000002/);
    if(request.op==='create'){
      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.token));
      server.push({id:Buffer.from(digest).toString('hex'),patient:request.patient,reason:request.reason,slots:request.slots,status:'waiting',created:Date.now(),until:Date.now()+86400000});
    }
+   if(request.op==='log')server[0].status='logged';
    return {ok:true,json:async()=>({offers:structuredClone(server)})};
  });
  await initVisits({$,state,view:v=>state.view=v,esc:x=>x,today,signal:controller.signal,active:()=>!controller.signal.aborted});
@@ -78,9 +79,32 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  await click('new:patient-private-id');await click('slot:'+slot);await click('create');
  assert.match($('visit-body').innerHTML,/choose.html#visit=[a-f0-9]{64}/);
  assert.doesNotMatch($('visit-body').innerHTML,/private-endpoint/);
+ const checkRecipient=()=>{
+   const link=new URL($('visit-body').innerHTML.match(/href="(https:\/\/wa\.me\/[^"]+)"/)[1]);
+   assert.equal(link.pathname,'/972520000002');
+   assert.match($('visit-body').innerHTML,/\+972520000002/);
+   return link.searchParams.get('text');
+ };
+ assert.match(checkRecipient(),/choose.html#visit=/);
+ $('visit-wa').dataset={number:'972520000002'};
+ handlers.visitsinput({target:{id:'visit-text',value:'שינוי & בדיקה'}});
+ const edited=new URL($('visit-wa').href);
+ assert.equal(edited.pathname,'/972520000002');
+ assert.equal(edited.searchParams.get('text'),'שינוי & בדיקה');
+ await click('new:other');
+ await click('message:'+server[0].id);
+ assert.match(checkRecipient(),/choose.html#visit=/);
  server[0].status='selected';server[0].answer=slot;
  await click('updates');await new Promise(resolve=>setImmediate(resolve));
  assert.match($('visit-body').innerHTML,/שם בדיקה/);
  assert.match($('visit-body').innerHTML,/עדכנתי ביומן/);
- assert.doesNotMatch(JSON.stringify([...store]),/patient-private-id|phone-private|שם בדיקה/);
+ await click('log:'+server[0].id);
+ assert.match(checkRecipient(),/הפגישה נקבעה/);
+ assert.doesNotMatch(JSON.stringify([...store]),/patient-private-id|052-000|972520000002|שם בדיקה/);
+});
+test('visit recipients use Israeli international format and missing numbers never open a chooser',()=>{
+  for(const value of ['052-000-0002','+972 52 000 0002','00972520000002','520000002','+972 (0)52-000-0002'])
+    assert.equal(visitNumber(value),'972520000002');
+  for(const value of [null,undefined,'','123','bad0520000002'])assert.equal(visitNumber(value),'');
+  assert.ok(!readFileSync('visits/clinic.js','utf8').includes('wa.me/?'));
 });

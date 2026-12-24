@@ -1,9 +1,23 @@
+import {phoneForWhatsApp} from '../domain.js?v=onboarding-pilot';
 import {appointmentText, labelDate, labelSlot, reasons, defaults, israelNow, weekSlots, plusDays, minutes, clashes, scheduleCall} from './shared.js';
 
 // The private patient association stays in this browser. The trial service
 // only receives the sandbox placeholder, availability and random capabilities.
 export function trialPayload(reason,slots,duration){
   return {patient:'PAT-DEMO-1',reason,slots:[...slots].sort(),duration};
+}
+export function visitNumber(value){
+  const raw=String(value??'').trim();
+  if(!/^\+?[\d ()-]+$/.test(raw))return '';
+  let digits=raw.replace(/\D/g,'');
+  if(digits.startsWith('00972'))digits=digits.slice(2);
+  if(/^5\d{8}$/.test(digits))digits='0'+digits;
+  if(/^97205\d{8}$/.test(digits))digits='972'+digits.slice(4);
+  try{
+    const number=phoneForWhatsApp(digits);
+    if(number.startsWith('9725')&&number.length!==12)return '';
+    return number;
+  }catch{return '';}
 }
 export async function initVisits({$,esc,state,view,today,active,signal}){
   const root=$('visits'),prefix='THERAPAY_VISIT_SB1_';
@@ -13,7 +27,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   localStorage.setItem(prefix+'owner',owner);
   const key=k=>prefix+owner+'_'+k;
   let prefs=JSON.parse(localStorage.getItem(key('prefs'))||'null')||defaults;
-  const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name}));
+  const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name,number:visitNumber(p.phone)}));
   if(!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
   const aliases=await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
   if(!active())return;
@@ -28,7 +42,7 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   const button=(cmd,text,style='secondary',props='')=>'<button type="button" data-visit="'+cmd+'" class="'+style+'" '+props+'>'+text+'</button>';
   const dateTime=t=>new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
   const short=d=>d.slice(5,10).split('-').reverse().join('/');
-  const wlink=t=>'https://wa.me/?text='+encodeURIComponent(t);
+  const wlink=(number,t)=>'https://wa.me/'+number+'?text='+encodeURIComponent(t);
   const url=t=>new URL('./visits/choose.html#visit='+t,location.href).href;
   const action=(op,props={})=>scheduleCall({owner,op,...props});
   const note=(s,err=false)=>{
@@ -85,15 +99,22 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   }
   function compose(o){
     if(!o){setPage('updates');return;}
+    const number=person(o.patient)?.number;
+    const recipient=number
+      ? '<p class="visit-muted">ההודעה תיפתח ב־WhatsApp למספר <bdi dir="ltr">+'+number+'</bdi>. השליחה ידנית.</p>'
+      : '<p class="notice error" role="alert">אין מספר טלפון תקין למטופל הזה. יש לעדכן את המספר בכרטיס המטופל ולפתוח שוב את ההודעה מעדכונים.</p>';
     const final=o.status==='logged';
     const token=localStorage.getItem(key(o.id));
     if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
     const link=final?'':url(token);
     if(!draft)draft=final?'בדיקת TheraPay · אישור לדוגמה בלבד\nשלום, הפגישה נקבעה ל'+labelSlot(o.answer)+'. נתראה!':appointmentText(o.reason,link);
+    const open=number
+      ? '<a id="visit-wa" data-number="'+number+'" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(number,draft))+'">פתיחה ב־WhatsApp ↗</a>'
+      : '<button type="button" disabled>פתיחה ב־WhatsApp</button>';
     body.innerHTML='<div class="panel"><h2>'+(final?'אישור סופי':'הצעת מועדים')+' · '+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2>'+
-      '<p class="visit-muted">בסנדבוקס בוחרים את הנמען ב־WhatsApp. מומלץ לשלוח לעצמך. השליחה ידנית.</p>'+
+      recipient+
       '<label class="field">נוסח ההודעה<textarea id="visit-text" dir="rtl">'+esc(draft)+'</textarea></label>'+
-      '<div class="visit-actions"><a id="visit-wa" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(draft))+'">פתיחה ב־WhatsApp ↗</a>'+
+      '<div class="visit-actions">'+open+
       (final?button('confirm:'+o.id,'שלחתי את האישור'):'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer" class="button secondary">פתיחה כמטופל ↗</a>'+button('copy','העתקת הקישור'))+'</div>'+
       (final?'':'<label class="field">קישור אישי · עד '+dateTime(o.until)+'<input readonly dir="ltr" id="visit-url" value="'+esc(link)+'"></label>')+
       button('updates','לעדכונים ←','quiet')+'</div>';
@@ -120,8 +141,13 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
     if(page==='updates')updates();
     if(page==='compose')compose(offers.find(o=>o.id===currentId));
   }
+  let refreshQueued=false;
   async function refresh(manual=false){
-    if(loading||busy||!active())return;
+    if(busy||!active())return;
+    if(loading){
+      if(manual)refreshQueued=true;
+      return;
+    }
     const version=epoch;
     loading=true;
     if(manual)note('מרענן…');
@@ -136,7 +162,13 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
       if(changed&&page==='picker'&&!root.querySelector('details[open]'))picker();
       if(changed&&page==='compose'&&state.view==='visits'&&['selected','declined','expired','cancelled'].includes(offers.find(o=>o.id===currentId)?.status))setPage('updates');
     }catch(err){if(active()&&version===epoch)note(err.message,true);}
-    finally{loading=false;}
+    finally{
+      loading=false;
+      if(refreshQueued){
+        refreshQueued=false;
+        void refresh(true);
+      }
+    }
   }
   async function mutate(op,props){
     epoch++;busy=true;body.inert=true;note(op==='create'?'מכין קישור אישי…':'מעדכן…');
@@ -173,7 +205,8 @@ export async function initVisits({$,esc,state,view,today,active,signal}){
   listen(root,'input',e=>{
     if(e.target.id==='visit-text'){
       draft=e.target.value;
-      $('visit-wa').href=wlink(draft);
+      const link=$('visit-wa');
+      if(link)link.href=wlink(link.dataset.number,draft);
     }
   });
   listen(root,'change',e=>{
