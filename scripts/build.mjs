@@ -7,3 +7,4 @@ await copyFile('apps-script/Code.gs','dist/onboarding/assets/clinic-core.gs');
 await copyFile('distribution/ClinicBootstrap.gs','dist/onboarding/assets/ClinicBootstrap.gs');
 if(process.env.GOOGLE_OAUTH_CLIENT_ID||process.env.REGISTRY_URL){await writeFile('dist/onboarding-config.js','export const onboardingConfig=Object.freeze('+JSON.stringify({googleClientId:process.env.GOOGLE_OAUTH_CLIENT_ID||'',registryUrl:process.env.REGISTRY_URL||''})+');\n');}
 console.log('Pilot site ready in dist/');
+await cp('visits','dist/visits',{recursive:true});

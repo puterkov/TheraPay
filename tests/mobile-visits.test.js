@@ -1,0 +1,86 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {trialPayload} from '../visits/clinic.js';
+import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
+const source=readFileSync('app.js','utf8');
+const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
+  .replace("await import('./visits/clinic.js')","await loadVisits()");
+const approved=source.match(/tag!=='([a-f0-9]{64})'/)[1];
+function fixture(env='sandbox',matches=true){
+  let calls=0,opened,endpoint='sandbox';
+  const el={},state={connected:true,environment:env,view:'visits'};
+  const ctx={state,view:v=>state.view=v,esc:String,today:()=>'',demo:false,AbortController,TextEncoder,
+    apiUrl:()=>endpoint,$:k=>el[k]??={},notice:()=>assert.fail('unexpected notice'),
+    crypto:{subtle:{digest:async()=>Buffer.from(matches?approved:'0'.repeat(64),'hex')}},
+    loadVisits:async()=>{calls++;return {initVisits:async opts=>{opened=opts;}}}};
+  vm.createContext(ctx);
+  vm.runInContext(session,ctx);
+  return {ctx,el,load:()=>ctx.mountVisitSession('sandbox'),calls:()=>calls,opened:()=>opened,change:()=>endpoint='elsewhere'};
+}
+test('only an authenticated match with explicit sandbox can load scheduling',async()=>{
+  for(const env of ['production','',undefined,'SANDBOX',null]){
+    const f=fixture();f.ctx.state.environment=env;await f.load();assert.equal(f.calls(),0);
+  }
+  const other=fixture('sandbox',false);await other.load();assert.equal(other.calls(),0);
+  const off=fixture();off.ctx.state.connected=false;await off.load();assert.equal(off.calls(),0);
+  const demo=fixture();demo.ctx.demo=true;await demo.load();assert.equal(demo.calls(),0);
+  const ok=fixture();await ok.load();assert.equal(ok.calls(),1);assert.ok(ok.opened().active());
+  ok.change();assert.equal(ok.opened().active(),false);
+  ok.ctx.clearVisitSession();assert.equal(ok.opened().signal.aborted,true);
+  assert.ok(ok.el['visit-home'].hidden);assert.equal(ok.ctx.state.view,'dashboard');
+});
+test('disconnect during setup invalidates a pending load',async()=>{
+  const f=fixture();const pending=f.load();f.ctx.clearVisitSession();await pending;assert.equal(f.calls(),0);
+});
+test('the sandbox offer excludes clinic credentials, patient identity and contact details',()=>{
+  const slots=new Set(['2027-01-01T12:00']);
+  assert.deepEqual(trialPayload(2,slots,50),{patient:'PAT-DEMO-1',duration:50,slots:[...slots],reason:2});
+  assert.match(appointmentText(2,'https://example.org/choose#visit=sample'),/visit=sample/);
+  assert.equal(weekSlots('2026-11-08',defaults,'2026-11-08T09:30')[0][1][0],'2026-11-08T10:00');
+  assert.equal(israelNow(new Date('2026-12-24T12:00Z')),'2026-12-24T14:00');
+});
+test('patient page is separate from the clinic login and settings',()=>{
+ const page=readFileSync('visits/choose.html','utf8')+readFileSync('visits/choose.js','utf8');
+ assert.doesNotMatch(page,/app\.js|localStorage|sessionStorage|clinic=|accessToken|מיכל כהן/);
+ assert.match(page,/location.hash/);
+});
+test('mobile controls create an anonymized offer and link the reply locally',async t=>{
+ const {initVisits}=await import('../visits/clinic.js');
+ const {today}=await import('../domain.js');
+ const {plusDays}=await import('../visits/shared.js');
+ const controller=new AbortController(),store=new Map(),els={},handlers={};
+ const $=id=>els[id]??={addEventListener(){},querySelector(){return null;},classList:{toggle(){}}};
+ const state={view:'dashboard',patients:[{id:'patient-private-id',name:'שם בדיקה',phone:'phone-private'}]};
+ const slot=plusDays(today(),2)+'T09:00';
+ const server=[];
+ t.after(()=>controller.abort());
+ const inject=(k,value)=>{const orig=Object.getOwnPropertyDescriptor(globalThis,k);Object.defineProperty(globalThis,k,{configurable:true,value});t.after(()=>{if(orig)Object.defineProperty(globalThis,k,orig);else delete globalThis[k];});};
+ inject('localStorage',{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)});
+ inject('window',{addEventListener(){}});
+ inject('location',{href:'https://example.org/#clinic=private-endpoint'});
+ inject('document',{addEventListener:(k,f)=>handlers[k]=f,createElement:()=>({remove(){}}),head:{append(){}},querySelectorAll:()=>[]});
+ inject('MutationObserver',class {observe(){} disconnect(){}});
+ inject('fetch',async(url,opts)=>{
+   const request=JSON.parse(opts.body);
+   assert.doesNotMatch(opts.body,/private|שם בדיקה/);
+   if(request.op==='create'){
+     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.token));
+     server.push({id:Buffer.from(digest).toString('hex'),patient:request.patient,reason:request.reason,slots:request.slots,status:'waiting',created:Date.now(),until:Date.now()+86400000});
+   }
+   return {ok:true,json:async()=>({offers:structuredClone(server)})};
+ });
+ await initVisits({$,state,view:v=>state.view=v,esc:x=>x,today,signal:controller.signal,active:()=>!controller.signal.aborted});
+ const click=cmd=>handlers.click({target:{closest:()=>({dataset:{visit:cmd}})}});
+ assert.equal(state.view,'dashboard');
+ assert.match($('visit-home').innerHTML,/תיאום פגישה/);
+ await click('new:patient-private-id');await click('slot:'+slot);await click('create');
+ assert.match($('visit-body').innerHTML,/choose.html#visit=[a-f0-9]{64}/);
+ assert.doesNotMatch($('visit-body').innerHTML,/private-endpoint/);
+ server[0].status='selected';server[0].answer=slot;
+ await click('updates');await new Promise(resolve=>setImmediate(resolve));
+ assert.match($('visit-body').innerHTML,/שם בדיקה/);
+ assert.match($('visit-body').innerHTML,/עדכנתי ביומן/);
+ assert.doesNotMatch(JSON.stringify([...store]),/patient-private-id|phone-private|שם בדיקה/);
+});

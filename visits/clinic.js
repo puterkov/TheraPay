@@ -1,0 +1,275 @@
+import {appointmentText, labelDate, labelSlot, reasons, defaults, israelNow, weekSlots, plusDays, minutes, clashes, scheduleCall} from './shared.js';
+
+// The private patient association stays in this browser. The trial service
+// only receives the sandbox placeholder, availability and random capabilities.
+export function trialPayload(reason,slots,duration){
+  return {patient:'PAT-DEMO-1',reason,slots:[...slots].sort(),duration};
+}
+export async function initVisits({$,esc,state,view,today,active,signal}){
+  const root=$('visits'),prefix='THERAPAY_VISIT_SB1_';
+  const listen=(node,event,fn)=>node.addEventListener(event,(...args)=>{if(active())return fn(...args);},{signal});
+  const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+  const owner=localStorage.getItem(prefix+'owner')||random();
+  localStorage.setItem(prefix+'owner',owner);
+  const key=k=>prefix+owner+'_'+k;
+  let prefs=JSON.parse(localStorage.getItem(key('prefs'))||'null')||defaults;
+  const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name}));
+  if(!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
+  const aliases=await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
+  if(!active())return;
+  const person=id=>people.find(p=>p.id===id);
+  function localPatient(o){
+    return people[aliases.indexOf(localStorage.getItem(key('ref_'+o.id)))];
+  }
+  const attach=rows=>rows.map(o=>({...o,patient:localPatient(o)?.id}));
+  let patientId=people[0].id,reason=0,start=today(),selected=new Set(),offers=[],busy=false,loading=false,epoch=0;
+  let page='picker',currentId='',draft='',lastRequest=null;
+  const labels={waiting:'ממתינה לתשובה',selected:'ממתין לעדכון ביומן',logged:'ממתין לשליחת אישור',confirmed:'אושר',declined:'אין מועד מתאים',expired:'פג תוקף',cancelled:'בוטל'};
+  const button=(cmd,text,style='secondary',props='')=>'<button type="button" data-visit="'+cmd+'" class="'+style+'" '+props+'>'+text+'</button>';
+  const dateTime=t=>new Intl.DateTimeFormat('he-IL',{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
+  const short=d=>d.slice(5,10).split('-').reverse().join('/');
+  const wlink=t=>'https://wa.me/?text='+encodeURIComponent(t);
+  const url=t=>new URL('./visits/choose.html#visit='+t,location.href).href;
+  const action=(op,props={})=>scheduleCall({owner,op,...props});
+  const note=(s,err=false)=>{
+    const box=$('visit-status');box.textContent=s;box.hidden=!s;box.classList.toggle('error',err);
+  };
+  const body=$('visit-body');
+  function tools(){
+    const n=offers.filter(o=>['declined','selected','logged'].includes(o.status)).length;
+    const buttons=button('new','תיאום פגישה','')+button('updates','עדכונים'+(n?' ('+n+')':''));
+    $('visit-tools').innerHTML=buttons;
+    $('visit-home').innerHTML=buttons;
+    $('visit-home').hidden=false;
+  }
+  function setPage(next){
+    page=next;note('');view('visits');draw();
+  }
+  function picker(){
+    const now=israelNow(),end=plusDays(start,6);
+    const rows=weekSlots(start,prefs,now,[...selected]).map(([d,slots])=>{
+      const btns=slots.map(s=>{
+        const mark=selected.has(s),taken=clashes(s,prefs.duration,offers);
+        const disabled=!mark&&(taken||selected.size>=10||s<=now);
+        const caption=(mark?'✓ ':'')+s.slice(11);
+        return button('slot:'+s,caption,'secondary','aria-pressed="'+mark+'" aria-label="'+labelSlot(s)+(taken?' · תפוס':'')+'" '+(disabled?'disabled':''));
+      }).join('');
+      return '<div class="line"><strong>'+labelDate(d)+'</strong><div class="visit-times">'+btns+'</div></div>';
+    }).join('');
+    const outside=[...selected].filter(s=>s.slice(0,10)<start||s.slice(0,10)>end);
+    const total=selected.size;
+    body.innerHTML='<div class="panel"><div class="visit-wrap"><h2>תיאום פגישה</h2>'+button('prefs','שעות פעילות','quiet')+'</div>'+
+      '<label class="field">מטופל קיים<select id="visit-person">'+people.map(p=>'<option value="'+esc(p.id)+'" '+(patientId===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+      '<div class="visit-actions">'+reasons.map((r,i)=>button('reason:'+i,r,'secondary','aria-pressed="'+(reason===i)+'"')).join('')+'</div>'+
+      '<p class="visit-muted">סמנו מועדים פנויים לפי היומן הפיזי. שעות עם קו שמורות להצעה אחרת. כל השעות לפי שעון ישראל.</p>'+
+      '<div class="visit-wrap"><strong dir="ltr">'+short(start)+' – '+short(end)+'</strong><div>'+
+      button('prev','→ קודם','quiet',start<=today()?'disabled':'')+button('next','הבא ←','quiet',plusDays(start,7)>plusDays(today(),119)?'disabled':'')+'</div></div>'+
+      (rows||'<p>אין שעות פעילות בטווח הזה. אפשר להוסיף מועד ידנית.</p>')+
+      '<details><summary>＋ הוספת יום או שעה אחרים</summary><form class="visit-fields" id="visit-extra">'+
+      '<label>תאריך<input name="date" type="date" min="'+today()+'" max="'+plusDays(today(),119)+'" required value="'+start+'"></label>'+
+      '<label>שעה<input type="time" name="time" required></label><button type="submit">הוספה</button></form></details>'+
+      (outside.length?'<div class="visit-muted">נבחרו בשבועות נוספים</div><div class="visit-actions">'+outside.map(s=>button('slot:'+s,short(s)+' · '+s.slice(11)+' ×')).join('')+'</div>':'')+
+      '<div class="visit-wrap visit-bottom"><div><strong>'+(total===1?'נבחר מועד אחד':total?'נבחרו '+total+' מועדים':'בחרו עד 10 מועדים')+'</strong><div class="visit-muted">קישור אישי ל־24 שעות</div></div>'+
+      button('create','הכנת הודעה ל־WhatsApp','',total?'':'disabled')+'</div></div>';
+  }
+  function hours(){
+    const days=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+    body.innerHTML='<form class="panel" id="visit-hours"><h2>שעות פעילות בקליניקה</h2><p class="visit-muted">ההגדרות נשמרות בדפדפן הבדיקה הזה.</p>'+
+      '<div class="visit-days"><div><span>יום</span><span>התחלה</span><span>סיום</span></div>'+days.map((d,i)=>{
+        const day=prefs.days[i];
+        return '<div><label><input type="checkbox" name="day'+i+'" '+(day?'checked':'')+'>'+d+'</label>'+
+          [0,1].map(j=>'<input type="time" required name="time'+i+j+'" aria-label="'+d+(j?' סיום':' התחלה')+'" value="'+(day?day[j]:j?'17:00':'09:00')+'" '+(day?'':'disabled')+'>').join('')+'</div>';
+      }).join('')+'</div><div class="visit-fields"><label>משך פגישה בדקות<input required type="number" min="10" max="180" name="duration" value="'+prefs.duration+'"></label>'+
+      '<label>הפסקה בדקות<input required type="number" min="0" max="180" name="gap" value="'+prefs.gap+'"></label></div>'+
+      '<div class="visit-actions"><button type="submit">שמירה</button>'+button('picker','ביטול','quiet')+'</div></form>';
+  }
+  function compose(o){
+    if(!o){setPage('updates');return;}
+    const final=o.status==='logged';
+    const token=localStorage.getItem(key(o.id));
+    if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
+    const link=final?'':url(token);
+    if(!draft)draft=final?'בדיקת TheraPay · אישור לדוגמה בלבד\nשלום, הפגישה נקבעה ל'+labelSlot(o.answer)+'. נתראה!':appointmentText(o.reason,link);
+    body.innerHTML='<div class="panel"><h2>'+(final?'אישור סופי':'הצעת מועדים')+' · '+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2>'+
+      '<p class="visit-muted">בסנדבוקס בוחרים את הנמען ב־WhatsApp. מומלץ לשלוח לעצמך. השליחה ידנית.</p>'+
+      '<label class="field">נוסח ההודעה<textarea id="visit-text" dir="rtl">'+esc(draft)+'</textarea></label>'+
+      '<div class="visit-actions"><a id="visit-wa" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(draft))+'">פתיחה ב־WhatsApp ↗</a>'+
+      (final?button('confirm:'+o.id,'שלחתי את האישור'):'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer" class="button secondary">פתיחה כמטופל ↗</a>'+button('copy','העתקת הקישור'))+'</div>'+
+      (final?'':'<label class="field">קישור אישי · עד '+dateTime(o.until)+'<input readonly dir="ltr" id="visit-url" value="'+esc(link)+'"></label>')+
+      button('updates','לעדכונים ←','quiet')+'</div>';
+  }
+  function updates(){
+    const rows=offers.map(o=>{
+      const status=o.status,closed=['expired','confirmed','cancelled'].includes(status);
+      const ops=[];
+      if(status==='waiting'&&localStorage.getItem(key(o.id)))ops.push(button('message:'+o.id,'הודעה וקישור',''));
+      if(status==='selected')ops.push(button('log:'+o.id,'עדכנתי ביומן',''));
+      if(status==='logged')ops.push(button('message:'+o.id,'הכנת אישור ב־WhatsApp',''));
+      if(status==='waiting'||status==='selected')ops.push(button('cancel:'+o.id,'ביטול ההצעה','quiet'));
+      if((status==='declined'||closed)&&person(o.patient))ops.push(button('again:'+o.id,'הצעה חדשה','secondary'));
+      const heading=o.answer&&o.answer!=='none'?labelSlot(o.answer):status==='declined'?'אף מועד לא מתאים':o.slots.map(s=>short(s)+' בשעה '+s.slice(11)).join(' · ');
+      const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.') :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
+      return '<article class="panel visit-item '+(closed?'closed':'')+'"><div class="visit-wrap"><h2>'+esc(person(o.patient)?.name||'מטופל מהבדיקה')+'</h2><span class="chip '+(closed?'closed':'')+'">'+labels[status]+'</span></div><span class="visit-muted">'+reasons[o.reason]+' · '+dateTime(o.created)+'</span><div class="chosen">'+esc(heading)+'</div><div class="visit-muted">'+detail+'</div><div class="visit-actions">'+ops.join('')+'</div></article>';
+    }).join('');
+    body.innerHTML='<div class="visit-wrap"><h2>עדכונים לתיאום פגישות</h2>'+button('refresh','רענון','quiet')+'</div><div class="visit-muted">הבחירה ממתינה לאישור שלך. לא נרשמים טיפול או חיוב במערכת.</div>'+(rows||'<p>עדיין אין הצעות. בחרו מטופל והציעו מועדים.</p>');
+  }
+  function draw(){
+    tools();
+    if(page==='picker')picker();
+    if(page==='hours')hours();
+    if(page==='updates')updates();
+    if(page==='compose')compose(offers.find(o=>o.id===currentId));
+  }
+  async function refresh(manual=false){
+    if(loading||busy||!active())return;
+    const version=epoch;
+    loading=true;
+    if(manual)note('מרענן…');
+    try{
+      const data=await action('list');
+      if(!active()||version!==epoch)return;
+      data.offers=attach(data.offers);
+      const changed=JSON.stringify(offers)!==JSON.stringify(data.offers);
+      offers=data.offers;tools();
+      if(manual)note('העדכונים רועננו');
+      if((changed||manual)&&page==='updates')updates();
+      if(changed&&page==='picker'&&!root.querySelector('details[open]'))picker();
+      if(changed&&page==='compose'&&state.view==='visits'&&['selected','declined','expired','cancelled'].includes(offers.find(o=>o.id===currentId)?.status))setPage('updates');
+    }catch(err){if(active()&&version===epoch)note(err.message,true);}
+    finally{loading=false;}
+  }
+  async function mutate(op,props){
+    epoch++;busy=true;body.inert=true;note(op==='create'?'מכין קישור אישי…':'מעדכן…');
+    try{
+      const data=await action(op,props);
+      if(!active())return;
+      offers=attach(data.offers);
+      if(op==='create'){
+        currentId=await tokenId(props.token);
+        if(!active())return;
+        draft='';lastRequest=null;selected.clear();
+        setPage('compose');
+      }else if(op==='log'){currentId=props.id;draft='';setPage('compose');}
+      else setPage('updates');
+    }catch(err){if(active())note(err.message,true);}
+    finally{if(active())body.inert=false;busy=false;}
+  }
+  async function tokenId(token){
+    const arr=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+    return Array.from(new Uint8Array(arr),x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  function reset(id=people[0].id,why=0){
+    patientId=id;reason=why;start=today();selected.clear();draft='';lastRequest=null;setPage('picker');refresh();
+  }
+  function toggle(slot){
+    if(selected.has(slot))selected.delete(slot);
+    else{
+      if(slot<=israelNow()||slot.slice(0,10)>plusDays(today(),119))throw Error('בחרו מועד עתידי עד 120 ימים מהיום.');
+      if(selected.size>=10)throw Error('אפשר להציע עד עשרה מועדים.');
+      if(clashes(slot,prefs.duration,offers))throw Error('המועד שמור להצעה אחרת.');
+      selected.add(slot);
+    }
+  }
+  listen(root,'input',e=>{
+    if(e.target.id==='visit-text'){
+      draft=e.target.value;
+      $('visit-wa').href=wlink(draft);
+    }
+  });
+  listen(root,'change',e=>{
+    if(e.target.id==='visit-person')patientId=e.target.value;
+    if(e.target.type==='checkbox')e.target.closest('div').querySelectorAll('input[type=time]').forEach(el=>el.disabled=!e.target.checked);
+  });
+  listen(root,'submit',e=>{
+    e.preventDefault();if(busy)return;
+    const f=e.target.elements;
+    try{
+      if(e.target.id==='visit-extra'){
+        const s=f.date.value+'T'+f.time.value;
+        if(!selected.has(s))toggle(s);
+        start=plusDays(today(),Math.floor((Date.parse(s.slice(0,10))-Date.parse(today()))/604800000)*7);
+      }else{
+        const duration=Number(f.duration.value),gap=Number(f.gap.value);
+        const days=Array.from({length:7},(_,i)=>{
+          if(!f['day'+i].checked)return null;
+          const a=f['time'+i+'0'].value,b=f['time'+i+'1'].value;
+          if(minutes(b)-minutes(a)<duration)throw Error('בכל יום פעיל נדרש זמן לפגישה אחת לפחות.');
+          return [a,b];
+        });
+        if(!days.some(Boolean))throw Error('יש לבחור לפחות יום פעילות אחד.');
+        prefs={duration,gap,days};localStorage.setItem(key('prefs'),JSON.stringify(prefs));selected.clear();
+      }
+      setPage('picker');
+    }catch(err){if(active())note(err.message,true);}
+  });
+  listen(document,'click',async e=>{
+    const target=e.target.closest('[data-visit]');
+    if(!target||busy||state.busy||state.loading)return;
+    const command=target.dataset.visit,op=command.split(':')[0],id=command.slice(op.length+1);
+    const o=offers.find(x=>x.id===id);
+    note('');
+    try{
+      if(op==='new')reset(id||people[0].id);
+      if(op==='again')reset(o.patient,o.reason);
+      if(op==='updates'){setPage('updates');refresh(true);}
+      if(op==='refresh')refresh(true);
+      if(op==='prefs')setPage('hours');
+      if(op==='picker')setPage('picker');
+      if(op==='reason'){reason=Number(id);picker();}
+      if(op==='slot'){toggle(id);picker();}
+      if(op==='next'||op==='prev'){start=plusDays(start,op==='next'?7:-7);picker();}
+      if(op==='create'){
+        const payload=trialPayload(reason,selected,prefs.duration);
+        const alias=aliases[people.findIndex(p=>p.id===patientId)];
+        if(!alias)throw Error('יש לבחור מטופל מהרשימה.');
+        const fingerprint=JSON.stringify([alias,payload]);
+        if(lastRequest?.fingerprint!==fingerprint)lastRequest={fingerprint,token:random()};
+        const token=lastRequest.token;
+        localStorage.setItem(key('used'),'1');
+        target.disabled=true;
+        const ref=await tokenId(token);
+        if(!active())return;
+        localStorage.setItem(key('ref_'+ref),alias);
+        localStorage.setItem(key(ref),token);
+        await mutate('create',{...payload,token});
+        target.disabled=false;
+      }
+      if(op==='message'){currentId=id;draft='';setPage('compose');}
+      if(op==='log'||op==='confirm')await mutate(op,{id});
+      if(op==='cancel'&&window.confirm('לבטל את ההצעה ולסגור את הקישור?'))await mutate('cancel',{id,expected:o.status});
+      if(op==='copy'){
+        const field=$('visit-url');
+        try{await navigator.clipboard.writeText(field.value);target.textContent='הקישור הועתק ✓';}
+        catch{field.focus();field.select();target.textContent=document.execCommand('copy')?'הקישור הועתק ✓':'הקישור מסומן להעתקה';}
+      }
+    }catch(err){if(active())note(err.message,true);}
+  });
+  const refreshIfNeeded=()=>{if(!document.hidden&&localStorage.getItem(key('used')))refresh();};
+  listen(window,'focus',refreshIfNeeded);
+  listen(document,'visibilitychange',refreshIfNeeded);
+  const timer=setInterval(()=>{if(active()&&!document.hidden&&['dashboard','visits'].includes(state.view)&&offers.some(o=>o.status==='waiting'))refresh();},18000);
+  const css=document.createElement('link');
+  css.rel='stylesheet';css.href='./visits/style.css';document.head.append(css);
+  function shortcuts(){
+    for(const edit of document.querySelectorAll('[data-edit-patient]')){
+      const id=edit.dataset.editPatient;
+      if(!person(id))continue;
+      const cell=edit.closest('tr')?.querySelector('.name-cell');
+      if(!cell||cell.querySelector('[data-visit]'))continue;
+      const btn=document.createElement('button');
+      btn.className='visit-patient';
+      btn.textContent='תיאום';
+      btn.dataset.visit='new:'+id;
+      cell.append(btn);
+    }
+  }
+  const observer=new MutationObserver(shortcuts);
+  observer.observe($('patient-list'),{childList:true});
+  signal.addEventListener('abort',()=>{
+    clearInterval(timer);observer.disconnect();css.remove();body.inert=false;
+    document.querySelectorAll('.visit-patient').forEach(b=>b.remove());
+  },{once:true});
+  shortcuts();
+  tools();
+  if(localStorage.getItem(key('used')))refresh();
+}

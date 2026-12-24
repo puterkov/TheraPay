@@ -68,9 +68,39 @@ function setAppLoading(loading){
   $('app-shell').setAttribute('aria-busy',String(loading));
 }
 
+// Mount the scheduling trial only after a successful, matching clinic login.
+let visitSession=null;
+function clearVisitSession(){
+  visitSession?.abort();
+  visitSession=null;
+  $('visit-home').hidden=true;
+  $('visit-home').innerHTML='';
+  $('visit-tools').innerHTML='';
+  $('visit-body').innerHTML='';
+  $('visit-status').textContent='';
+  if(state.view==='visits')view('dashboard');
+}
+async function mountVisitSession(endpoint){
+  if(demo||!state.connected||state.environment!=='sandbox'||!endpoint||!globalThis.crypto?.subtle)return;
+  const session=new AbortController();
+  visitSession=session;
+  const active=()=>!session.signal.aborted&&state.connected&&state.environment==='sandbox'&&apiUrl()===endpoint;
+  try{
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint));
+    const tag=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    if(!active()||tag!=='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881')return;
+    const {initVisits}=await import('./visits/clinic.js');
+    if(!active())return;
+    await initVisits({$,esc,state,view,today,active,signal:session.signal});
+  }catch{
+    if(active())notice('טעינת תיאום הפגישות בסנדבוקס נכשלה. נסו לרענן את הדף.',true);
+  }
+}
 async function load(options={}) {
   if (state.loading || (state.busy && !options.allowBusy)) return;
   const initialLoad=!state.loaded;
+  const endpoint=apiUrl();
+  clearVisitSession();
   if(initialLoad)setAppLoading(true);
   state.loading=true;
   $('connection').textContent = 'טוען…';
@@ -87,6 +117,7 @@ async function load(options={}) {
     state.refreshFailed = false;
     $('settings-result').textContent='';
     state.environment = data.environment;
+    void mountVisitSession(endpoint);
     state.morningConfigured = data.morningConfigured;
     state.emailDelivery = data.supportsEmailDelivery===true;state.optionalEmailDelivery=data.supportsOptionalEmailDelivery===true;state.supportsEditing=data.supportsEditing===true;
     rememberAccess(accessToken(),localStorage.getItem('THERAPAY_REMEMBER')!=='false');
@@ -308,7 +339,7 @@ $('settings-form').addEventListener('submit',async e=>{
   const b=f.querySelector('[type=submit]');b.disabled=true;try{await load();view('dashboard');}catch(error){$('settings-result').textContent=error.message;}finally{b.disabled=false;}
 });
 $('refresh').addEventListener('click',async()=>{try{await load();$('settings-result').textContent='הנתונים עודכנו.';}catch(error){$('settings-result').textContent=error.message;}});
-$('disconnect').addEventListener('click',()=>{if(state.loading)return;forgetAccess();state.patients=[];state.appointments=[];state.tasks=[];state.supportsTasks=false;state.tasksError='';state.patientId='';state.selected.clear();state.connected=false;state.loaded=false;state.refreshFailed=false;render();$('settings-result').textContent='התנתקת מהקליניקה.';});
+$('disconnect').addEventListener('click',()=>{if(state.loading)return;clearVisitSession();forgetAccess();state.patients=[];state.appointments=[];state.tasks=[];state.supportsTasks=false;state.tasksError='';state.patientId='';state.selected.clear();state.connected=false;state.loaded=false;state.refreshFailed=false;render();$('settings-result').textContent='התנתקת מהקליניקה.';});
 for(const type of ['patient','appointment']) $(type+'-form').addEventListener('submit',async e=>{
   e.preventDefault();if(state.busy)return;if(demo){notice('הדגמה בלבד · השינויים לא נשמרו.');$(type).close();return;}
   const f=e.target,b=f.querySelector('[type=submit]'),original=b.innerHTML,editing=state.editing[type];
