@@ -16,7 +16,7 @@ export function visitNumber(value){
   if(/^97205\d{8}$/.test(digits))digits='972'+digits.slice(4);
   try{
     const number=phoneForWhatsApp(digits);
-    if(number.startsWith('9725')&&number.length!==12)return '';
+    if(!/^9725\d{8}$/.test(number))return '';
     return number;
   }catch{return '';}
 }
@@ -29,7 +29,7 @@ export async function initVisits({$,esc,state,view,today,active,live=false,tag,s
   if(!live)localStorage.setItem(prefix+'owner',owner);
   const key=k=>prefix+owner+'_'+k;
   let prefs=readPreferences(live?null:localStorage.getItem(key('prefs')),state.clinicSettings?.visitPrefs);
-  const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name,number:live?visitNumber(p.phone):visitNumber(p.phone).startsWith('9725')?visitNumber(p.phone):''}));
+  const people=state.patients.filter(p=>p.status!=='לא פעיל').map(p=>({id:p.id,name:p.name,number:visitNumber(p.phone)}));
   if(!live&&!people.length)people.push({id:'sample',name:'מטופל לדוגמה'});
   const aliases=live?[]:await Promise.all(people.map(p=>tokenId(owner+'|'+p.id)));
   if(!active())return;
@@ -96,14 +96,14 @@ export async function initVisits({$,esc,state,view,today,active,live=false,tag,s
       '<label>שעה<input type="time" name="time" required></label><button type="submit">הוספה</button></form></details>'+
       (outside.length?'<div class="visit-muted">נבחרו בשבועות נוספים</div><div class="visit-actions">'+outside.map(s=>button('slot:'+s,short(s)+' · '+s.slice(11)+' ×')).join('')+'</div>':'')+
       '<div class="visit-wrap visit-bottom"><div><strong>'+(total===1?'נבחר מועד אחד':total?'נבחרו '+total+' מועדים':'בחרו עד 10 מועדים')+'</strong><div class="visit-muted">תוקף הקישור · '+lifetime(prefs.hours)+'</div></div>'+
-      button('create',live?'הכנת הודעה ל־WhatsApp':'הכנת הצעת מועדים','',total?'':'disabled')+'</div></div>';
+      button('create','הכנת הצעת מועדים','',total?'':'disabled')+'</div></div>';
   }
   function compose(o){
     if(!o){setPage('updates');return;}
     const number=person(o.patient)?.number;
     const recipient=number
       ? '<p class="visit-muted">ההודעה תיפתח ב־WhatsApp למספר <bdi dir="ltr">+'+number+'</bdi>. השליחה ידנית.</p>'
-      : !live?'<p class="visit-muted">אין נייד. אפשר להעתיק את ההודעה ולשלוח אותה ידנית במייל.</p>':'<p class="notice error" role="alert">אין מספר טלפון תקין למטופל הזה. יש לעדכן את המספר בכרטיס המטופל ולפתוח שוב את ההודעה.</p>';
+      : '<p class="visit-muted">אין נייד. אפשר להעתיק את ההודעה ולשלוח אותה ידנית במייל.</p>';
     const final=o.status==='logged';
     const token=linkToken(o);
     if(!final&&(!token||o.status!=='waiting')){setPage('updates');return;}
@@ -111,9 +111,9 @@ export async function initVisits({$,esc,state,view,today,active,live=false,tag,s
     if(!draft)draft=final?confirmation(o):message(o,link);
     const open=number
       ? '<a id="visit-wa" data-number="'+number+'" target="_blank" rel="noopener noreferrer" class="button" href="'+esc(wlink(number,draft))+'">פתיחה ב־WhatsApp ↗</a>'
-      : !live?button('copy-text','העתקת הודעה'):'<button type="button" disabled>פתיחה ב־WhatsApp</button>';
+      : button('copy-text','העתקת הודעה');
     body.innerHTML='<div class="panel"><h2>'+(final?'אישור סופי':'הצעת מועדים')+' · '+esc(person(o.patient)?.name||unknown)+'</h2>'+
-      recipient+(live&&!final?'<p class="visit-muted">כל מי שיקבל את הקישור יוכל לבחור מועד פעם אחת. בדקו את שם המטופל ואת המספר לפני השליחה.</p>':'')+
+      recipient+(live&&!final?'<p class="visit-muted">כל מי שיקבל את הקישור יוכל לבחור מועד פעם אחת. בדקו את שם המטופל ואת פרטי הקשר לפני השליחה.</p>':'')+
       '<label class="field">נוסח ההודעה<textarea id="visit-text" dir="rtl">'+esc(draft)+'</textarea></label>'+
       '<div class="visit-actions">'+open+
       (final?button('confirm:'+o.id,'שלחתי את האישור'):'<a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer" class="button secondary">פתיחה כמטופל ↗</a>'+button('copy','העתקת הקישור'))+'</div>'+
@@ -132,7 +132,7 @@ export async function initVisits({$,esc,state,view,today,active,live=false,tag,s
       if(status==='waiting'||status==='selected')ops.push(button('cancel:'+o.id,'ביטול ההצעה','quiet'));
       if((status==='declined'||closed)&&person(o.patient))ops.push(button('again:'+o.id,'הצעה חדשה','secondary'));
       const heading=o.answer&&o.answer!=='none'?labelSlot(o.answer):status==='declined'?'אף מועד לא מתאים':o.slots.map(s=>short(s)+' בשעה '+s.slice(11)).join(' · ');
-      const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.')+(!live&&!person(o.patient)?.number?' לאחר העדכון אפשר להעתיק את האישור.':' לאחר העדכון ייפתח WhatsApp לשליחת האישור.') :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
+      const detail=status==='selected'?(o.reason===2?'יש לרשום את הפגישה ביומן הפיזי.':'יש לעדכן את הפגישה המקורית ביומן הפיזי.')+(!person(o.patient)?.number?' לאחר העדכון אפשר להעתיק את האישור.':' לאחר העדכון ייפתח WhatsApp לשליחת האישור.') :status==='waiting'?'הקישור בתוקף עד '+dateTime(o.until):'';
       return '<article class="panel visit-item '+(closed?'closed':'')+'"><div class="visit-wrap"><h2>'+esc(person(o.patient)?.name||unknown)+'</h2><span class="chip '+(closed?'closed':'')+'">'+labels[status]+'</span></div><span class="visit-muted">'+reasons[o.reason]+' · '+dateTime(o.created)+'</span><div class="chosen">'+esc(heading)+'</div><div class="visit-muted">'+detail+'</div><div class="visit-actions">'+ops.join('')+'</div></article>';
     }).join('');
     const heading=inArchive?'ארכיון תיאומי פגישות':'עדכונים לתיאום פגישות';
@@ -197,11 +197,9 @@ export async function initVisits({$,esc,state,view,today,active,live=false,tag,s
         const stillHere=state.view==='visits'&&page==='updates'&&!document.hidden;
         page='updates';
         draw();
-        if(!live&&!number){
+        if(!number){
           if(stillHere){currentId=saved.id;draft='';setPage('compose');}
           note('הועבר לארכיון. אפשר להעתיק את האישור ולשלוח אותו ידנית.');
-        }else if(!number){
-          note('הועבר לארכיון. חסר מספר תקין. יש לתקן את המספר בכרטיס המטופל ולפתוח את האישור מהארכיון.',true);
         }else{
           note('הועבר לארכיון. השליחה מתבצעת ב־WhatsApp. אפשר לפתוח שוב את האישור מהארכיון.');
           if(stillHere){

@@ -80,7 +80,8 @@ function fixture(sync=false){
  Utilities:{formatDate:d=>d.toISOString().slice(0,10)},
  UrlFetchApp:{fetch:(url,options={})=>{requests.push({url,options});if(url.includes('/oauth/token'))return response(rejectToken?401:200,rejectToken?{}:{access_token:'short-lived-morning-token'});if(url.endsWith('/clients/search'))return response(200,{pages:2,total:101,items:[client]});if(url.endsWith('/clients/M1')){if(options.method==='put'){Object.assign(client,JSON.parse(options.payload));return response(200,client);}return response(200,client);}if(url.includes('/REGISTRY/'))return response(200,{success:true});throw new Error('Unexpected URL');}}
  };
- vm.createContext(context);vm.runInContext((sync==='contacts'?contactCore(core):core).replace('function doPost(e)','function clinicDoPost(e)')+'\n'+(sync==='contacts'?contactBootstrap(bootstrap):sync==='production'?productionBootstrap(bootstrap):sync?sandboxBootstrap(bootstrap):bootstrap),context);
+ const contactEnv=sync==='contacts'?'sandbox':sync==='contacts-live'?'production':null;
+ vm.createContext(context);vm.runInContext((contactEnv?contactCore(core,contactEnv):core).replace('function doPost(e)','function clinicDoPost(e)')+'\n'+(contactEnv?contactBootstrap(bootstrap,contactEnv):sync==='production'?productionBootstrap(bootstrap):sync?sandboxBootstrap(bootstrap):bootstrap),context);
  const call=(action,values={})=>JSON.parse(context.doPost({postData:{contents:JSON.stringify({action,...values})}}).body);
  const init={bootstrapToken:'private-bootstrap',password:'User123!',clinicName:'Clinic',defaultRate:350,morningKey:'private-key',morningSecret:'private-secret',environment:'sandbox',registrationReceipt:'minimal-receipt'};
  return {props,sheets,writes,requests,context,init,call,get client(){return client;},set rejectToken(v){rejectToken=v;}};
@@ -170,12 +171,15 @@ test('sandbox upgrade keeps preexisting versions and rejects production or unrec
  assert.throws(()=>contactBootstrap(productionBootstrap(bootstrap)));
  assert.throws(()=>contactBootstrap(sandboxBootstrap(bootstrap)+'\n// other'));
 });
-for(const [phone,email] of [['0501234567',''],['','sample@example.org']])test('sandbox import, sync and edit work with only '+(phone?'mobile':'email'),()=>{
- const f=fixture('contacts'),auth={accessToken:f.init.password};
+for(const env of ['production','sandbox'])for(const [phone,email] of [['0501234567',''],['','sample@example.org']])test(env+' import, sync and edit work with only '+(phone?'mobile':'email'),()=>{
+ const f=fixture(env==='production'?'contacts-live':'contacts'),auth={accessToken:f.init.password};
+ f.init.environment=env;
  assert.ok(f.call('initializeClinic',f.init).success);
  const c=f.client;Object.assign(c,{phone:phone||'021234567',emails:email?[email]:[]});
  const submit=()=>f.call('importMorningClients',{...auth,clients:[{morningId:'M1',phone,email,rate:350}]});
  assert.equal(f.call('morningSyncVersion',auth).contactPolicy,1);
+ assert.equal(f.call('getAllData',auth).contactPolicy,1);
+ assert.equal(f.call('morningSyncVersion',auth).environment,env);
  const plan=sandboxPlan_([],[c],350);assert.equal(plan[0].kind,'add');
  assert.equal(f.call('applyMorningSync',{...auth,changes:plan}).applied,1);
  const row=f.sheets.Patients.rows[1];assert.equal(row[2],phone);assert.equal(row[6],email);
@@ -189,4 +193,33 @@ for(const [phone,email] of [['0501234567',''],['','sample@example.org']])test('s
  assert.equal(f.call('addPatient',{...auth,name:'Other',rate:350,phone,email,requestId:'adding-contact-002'}).success,true);
  assert.equal(f.call('addPatient',{...auth,name:'Third',rate:350,phone:'021234567',email:'',requestId:'adding-contact-003'}).success,false);
  assert.equal(sandboxPlan_([],[{...c,phone:'021234567',emails:[]}],350)[0].kind,undefined);
+});
+test('production contacts upgrade covers pre-sync and already activated clinics and rejects mixed environments',()=>{
+ const fresh=contactBootstrap(bootstrap,'production');
+ assert.equal(contactBootstrap(productionBootstrap(bootstrap),'production'),fresh);
+ assert.equal(contactBootstrap(fresh,'production'),fresh);
+ assert.throws(()=>contactBootstrap(sandboxBootstrap(bootstrap),'production'));
+ assert.throws(()=>contactBootstrap(contactBootstrap(bootstrap),'production'));
+ assert.throws(()=>contactCore(contactCore(core),'production'));
+ const f=fixture('contacts-live');
+ f.init.environment='production';assert.equal(f.call('initializeClinic',f.init).contactPolicy,1);
+ const auth={accessToken:f.init.password};
+ f.props.MORNING_ENV='sandbox';
+ assert.equal(f.call('morningSyncVersion',auth).success,false);
+ assert.equal(f.call('addPatient',{...auth,name:'Invalid',rate:350,email:'test@example.org',requestId:'adding-contact-004'}).success,false);
+ assert.equal(f.writes.length,0);
+});
+test('production import requires consent for each changed field, preserves a landline and retries safely',()=>{
+ const f=fixture('contacts-live');f.init.environment='production';
+ assert.ok(f.call('initializeClinic',f.init).success);
+ Object.assign(f.client,{phone:'021234567',emails:['current@example.org']});
+ const selected={morningId:'M1',phone:'0527777777',email:'other@example.org',rate:390,approveMobile:true};
+ const submit=()=>f.call('importMorningClients',{accessToken:f.init.password,allowContactUpdates:true,clients:[selected]});
+ assert.equal(submit().success,false);
+ assert.ok(!f.requests.some(r=>r.options.method==='put'));
+ selected.email='';assert.equal(submit().success,true);assert.equal(submit().success,true);
+ assert.equal(f.client.mobile,selected.phone);assert.equal(f.client.phone,'021234567');
+ assert.equal(f.client.emails[0],'current@example.org');assert.equal(f.client.send,false);
+ assert.equal(f.requests.filter(r=>r.options.method==='put').length,1);
+ assert.equal(f.sheets.Patients.rows.length,2);
 });

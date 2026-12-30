@@ -1,7 +1,7 @@
-import {sandboxBootstrap,morningPlan_} from './morning-sync.js?v=contact1';
+import {sandboxBootstrap,productionBootstrap,morningPlan_} from './morning-sync.js?v=contact1';
 import {mobileOnly,normalizePhone} from './model.js?v=contact1';
 
-// Only change recognized sandbox code. Preserve the owner configuration and other modules.
+// Only change recognized clinic code. Preserve the owner configuration and other modules.
 function patch(source,from,to){
   if(source.split(from).length!==2)throw Error('גרסת הקליניקה אינה מזוהה. לא בוצע עדכון.');
   return source.replace(from,()=>to);
@@ -18,12 +18,20 @@ export function sandboxPlan_(patients,clients,rate){
   return morningPlan_(patients,normalized,rate,true);
 }
 
-const marker='// TheraPay sandbox contacts 1';
-export function contactBootstrap(source){
+function checkEnvironment(environment){
+  if(!['sandbox','production'].includes(environment))throw Error('סביבת הקליניקה אינה מוכרת.');
+}
+export function contactBootstrap(source,environment='sandbox'){
+  checkEnvironment(environment);
+  const marker='// TheraPay '+environment+' contacts 1';
+  const base=environment==='production'?productionBootstrap:sandboxBootstrap;
   let code=source.replace(/\r\n/g,'\n').trimEnd();
-  const helpers=[normalizePhone,mobileOnly,contactCheck_,sandboxPlan_].map(fn=>fn.toString()).join('\n');
+  const guard=environment==='sandbox'?contactCheck_.toString():
+    patch(contactCheck_.toString(),"environment_()!=='sandbox'","environment_()!=='production'")
+      .replace('העדכון זמין בסביבת הבדיקה בלבד.','החיבור אינו תואם לקליניקה הפעילה.');
+  const helpers=[normalizePhone,mobileOnly,guard,sandboxPlan_].join('\n');
   if(code.endsWith(marker+'\n'+helpers)&&code.includes('contactPolicy:1'))return code;
-  if(code.includes('// TheraPay sandbox Morning sync 1\n')){
+  if(environment==='sandbox'&&code.includes('// TheraPay sandbox Morning sync 1\n')){
     const oldRoute="morningSandboxSync_(req,props);";
     const oldGuard="if(environment_()==='sandbox'&&remote.active!==true)fail_('הלקוח כבר אינו פעיל ב־Morning. יש לרענן את הרשימה.');";
     const legacy=code.split('// TheraPay sandbox Morning sync 1\n')[1];
@@ -38,12 +46,17 @@ export function contactBootstrap(source){
     if(legacy!==canonical)throw Error('נמצאו שינויים בקוד הסנכרון. העדכון נעצר.');
     code=current;
   }
-  code=patch(sandboxBootstrap(code),morningPlan_.toString().replace(',flexible=false','').replaceAll('flexible?!validPhone&&!email:',''),morningPlan_.toString());
+  code=patch(base(code),morningPlan_.toString().replace(',flexible=false','').replaceAll('flexible?!validPhone&&!email:',''),morningPlan_.toString());
   code=patch(code,"if(!/^0[2-9]\\d{7,8}$/.test(pilotPhone_(c.phone))||!pilotEmail_(c.email))fail_('נדרשים מייל וטלפון תקינים לכל מטופל שנבחר.');",
     'contactCheck_(text_(c.phone),text_(c.email));');
   code=patch(code,"return {success:true,environment:env};","return {success:true,environment:env,contactPolicy:1};");
   code=patch(code,'changePhone=phone!==pilotPhone_(remote.mobile||remote.phone),changeEmail=!emails.some',
     'changePhone=!!phone&&phone!==(mobileOnly(remote.mobile)||mobileOnly(remote.phone)),changeEmail=!!email&&!emails.some');
+  if(environment==='production'){
+    // An edit to another client must never authorize a stale contact overwrite.
+    code=patch(code,"if((changePhone||changeEmail)&&req.allowContactUpdates!==true)",
+      "if((changePhone||changeEmail)&&(req.allowContactUpdates!==true||(changePhone&&selected.approveMobile!==true)||(changeEmail&&selected.approveEmail!==true)))");
+  }
   code=patch(code,"body[remote.mobile?'mobile':'phone']=phone","body.mobile=phone");
   code=patch(code,'delete values.rate;writeRow_','delete values.rate;if(!phone)delete values.phone;if(!email)delete values.email;writeRow_');
   code=patch(code,'morningSync:1,environment:expectedEnvironment','morningSync:1,contactPolicy:1,environment:expectedEnvironment');
@@ -51,10 +64,12 @@ export function contactBootstrap(source){
   return code+'\n'+marker+'\n'+helpers;
 }
 
-export function contactCore(source){
+export function contactCore(source,environment='sandbox'){
+  checkEnvironment(environment);
   let code=source.replace(/\r\n/g,'\n');
-  if(code.includes("contactPolicy:environment_()==='sandbox'?1:0"))return code;
-  code=patch(code,'supportsEmailDelivery:true,patients:p',"supportsEmailDelivery:true,contactPolicy:environment_()==='sandbox'?1:0,patients:p");
+  const flag="contactPolicy:environment_()==='"+environment+"'?1:0";
+  if(code.includes(flag)&&code.includes('contactCheck_(phone,email)'))return code;
+  code=patch(code,'supportsEmailDelivery:true,patients:p','supportsEmailDelivery:true,'+flag+',patients:p');
   const check="if(!/^\\+?[\\d\\s()-]{8,20}$/.test(phone))fail_('טלפון לא תקין.');";
   if(code.split(check).length!==3)throw Error('גרסת כרטיס המטופל אינה מזוהה.');
   code=code.replaceAll(check,"var email=text_(req.email);contactCheck_(phone,email);phone=mobileOnly(phone);if(table_('patient').cols.email<0)fail_('חסרה עמודת מייל.');");

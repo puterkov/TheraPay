@@ -1,17 +1,17 @@
-import {morningPlan_} from './morning-sync.js?v=live1';
+import {sandboxPicker as patientPicker} from './sandbox-picker.js?v=contacts2';
 import {loadClientPages} from './client-loader.js';
 import {settingsCard} from '../visits/settings.js?v=live1';
 
-const labels={add:'מטופל חדש',status:'שינוי סטטוס',phone:'עדכון טלפון',email:'עדכון מייל'};
+const labels={add:'מטופל חדש',status:'שינוי סטטוס',phone:'עדכון נייד',email:'עדכון מייל'};
 export function mountMorningSync({$,esc,active,signal,state,request,endpoint,reload,preview=false}){
   const live=state.environment==='production';
   if(!active()||(!live&&state.environment!=='sandbox')||(live&&preview))return;
   const root=$('visit-preferences');
   const css=document.createElement('link');css.rel='stylesheet';css.href='./onboarding/morning.css?v=contact1';document.head.append(css);
-  const needsUpdate=!live&&!preview&&state.contactPolicy!==1;
+  const needsUpdate=!preview&&state.contactPolicy!==1;
   const card=settingsCard('morning','סנכרון מטופלים מ־Morning','בדיקת שינויים לפני שמירה בקליניקה','clinic')+
     '<p class="morning-info">נבדוק לקוחות פעילים חדשים, שינויים בסטטוס ופרטי קשר. רק השינויים שתאשרו יישמרו ב־TheraPay. תעריפים אישיים, פגישות וחובות נשארים כפי שהם.</p>'+
-    (needsUpdate?'<p class="morning-info">כדי לשמור מטופלים עם נייד או מייל בלבד יש לעדכן את קליניקת הבדיקה פעם אחת.</p><button type="button" id="contact-update" class="secondary">עדכון קליניקת הבדיקה</button>':'')+
+    (needsUpdate?'<p class="morning-info">כדי לשמור מטופלים עם נייד או מייל בלבד יש לעדכן את הקליניקה פעם אחת.</p><button type="button" id="contact-update" class="secondary">עדכון הקליניקה</button>':'')+
     '<button type="button" id="morning-check" class="secondary">בדיקת שינויים</button>'+
     '<div id="morning-review"></div>'+
     '<div id="morning-confirm" hidden><p class="morning-info" id="morning-confirm-text"></p>'+
@@ -29,34 +29,15 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
   const listen=(el,event,fn)=>el.addEventListener(event,fn,{signal});
   signal.addEventListener('abort',()=>{css.remove();panel.remove();},{once:true});
   let upgradingOnly=false;
-  let changes=[],busy=false,ready=false,activate,installing=false;
+  let busy=false,ready=false,activate,installing=false;
   function lock(value){busy=value;panel.inert=value;panel.setAttribute('aria-busy',String(value));}
   let selection;
-  const chosen=()=>selection?selection():Array.from(review.querySelectorAll('[data-change]:checked'),el=>changes[Number(el.dataset.change)]);
-  function count(){
-    const n=chosen().length;
-    $('morning-next').disabled=!n;
-    $('morning-next').textContent='סקירה לפני שמירה ('+n+')';
-    $('morning-all').checked=n>0&&n===changes.length;
-    $('morning-all').indeterminate=n>0&&n<changes.length;
-    confirm.hidden=true;
-  }
-  function render(rows,total){
-    changes=rows.filter(c=>c.kind);
-    const warnings=rows.filter(c=>c.warning);
-    const line=c=>c.kind==='add'?'<bdi>'+esc(c.after.phone)+'</bdi> · <bdi>'+esc(c.after.email)+'</bdi> · '+esc(c.after.rate)+' ₪':
-      'כיום <bdi>'+esc(c.before||'חסר')+'</bdi> · אחרי העדכון <bdi>'+esc(c.after)+'</bdi>';
-    review.innerHTML='<p class="morning-info">נבדקו '+total+' לקוחות · '+changes.length+' שינויים לבחירה · '+warnings.length+' לבדיקה ידנית</p>'+
-      (warnings.length?'<details><summary>לבדיקה ידנית ('+warnings.length+')</summary>'+warnings.map(c=>'<p class="morning-info"><strong>'+esc(c.name)+'</strong> · '+esc(c.warning)+'</p>').join('')+'</details>':'')+
-      (changes.length?'<label class="morning-item"><input id="morning-all" type="checkbox">בחירת כל השינויים</label>'+
-        changes.map((c,i)=>'<label class="morning-item"><input type="checkbox" data-change="'+i+'"><span><strong>'+esc(c.name)+'</strong> · '+labels[c.kind]+'<small>'+line(c)+'</small></span></label>').join('')+
-        '<button type="button" id="morning-next" disabled>סקירה לפני שמירה (0)</button>':'<p>אין שינויים להחלה.</p>');
-  }
+  const chosen=()=>selection?.()||[];
   async function version(){
     try{
       const version=await request('morningSyncVersion');
       if(version.environment!==state.environment&&(live||version.environment))throw Error('סביבת הסנכרון אינה תואמת לקליניקה.');
-      return version.morningSync===1&&(live||version.contactPolicy===1);
+      return version.morningSync===1&&version.contactPolicy===1;
     }
     catch(err){if(err.code==='AUTH'||!active())throw err;if(err.code==='VALIDATION'&&err.message.includes('לא מוכרת'))return false;throw err;}
   }
@@ -67,27 +48,15 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
       const clients=await loadClientPages({requestPage:page=>request('getMorningClientsPage',{page}),mapClient:c=>c,
         cache:{read:async()=>null,write:async()=>{}},progress:text=>report(text.replace(' נשמרו',' נקראו'))});
       if(!active())return;
-      if(!live){
-        const {sandboxPicker}=await import('./sandbox-picker.js?v=contact1');
-        if(!active())return;
-        selection=sandboxPicker({review,clients,state,esc,signal,changed:()=>{report('');confirm.hidden=true;upgrade.hidden=true;}});
-      }else{
-      const rows=morningPlan_(state.patients,clients,state.clinicSettings?.defaultRate||350);
-      render(rows,clients.length);
-      }
+      selection=patientPicker({review,clients,state,esc,signal,changed:()=>{report('');confirm.hidden=true;upgrade.hidden=true;}});
       check.textContent='בדיקה חוזרת';report('');
     }catch(err){report(err.message,true);}
     finally{lock(false);}
   });
-  listen(review,'change',e=>{
-    if(!live)return;
-    if(e.target.id==='morning-all')review.querySelectorAll('[data-change]').forEach(input=>input.checked=e.target.checked);
-    count();report('');upgrade.hidden=true;
-  });
   function confirmSelection(){
     const items=chosen();
     $('morning-confirm-text').innerHTML=(preview?'תרגול בלבד. ':'')+'לאישור · '+items.length+' שינויים. הפעולה אינה משנה את Morning.'+
-      items.map(c=>'<span class="morning-line">'+esc(c.name)+' · '+labels[c.kind]+' · <bdi>'+esc(c.kind==='add'?(live?c.after.rate+' ₪':[c.after.phone,c.after.email,c.after.rate+' ₪'].filter(Boolean).join(' · ')):c.after)+'</bdi></span>').join('');
+      items.map(c=>'<span class="morning-line">'+esc(c.name)+' · '+labels[c.kind]+' · <bdi>'+esc(c.kind==='add'?([c.after.phone,c.after.email,c.after.rate+' ₪'].filter(Boolean).join(' · ')):c.after)+'</bdi></span>').join('');
     confirm.hidden=false;report('');confirm.scrollIntoView({block:'nearest'});
   }
   listen(review,'click',async e=>{
@@ -99,7 +68,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
       if(ready){confirmSelection();return;}
       upgrade.hidden=false;upgrade.open=true;report('נדרש עדכון חד־פעמי כדי לשמור את הבחירה.');
       upgrade.scrollIntoView({block:'nearest'});
-      const module=await import('../visits/sync.js?v=contact1');
+      const module=await import('../visits/sync.js?v=contacts2');
       await module.loadGoogle();
       if(active()){activate=module.activateSync;enable.disabled=false;}
     }catch(err){report(err.message,true);}
@@ -109,7 +78,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
     if(!active()||busy)return;
     lock(true);upgradingOnly=true;confirm.hidden=true;
     try{
-      const module=await import('../visits/sync.js?v=contact1');
+      const module=await import('../visits/sync.js?v=contacts2');
       await module.loadGoogle();
       if(active()){upgrade.hidden=false;upgrade.open=true;activate=module.activateSync;enable.disabled=false;upgrade.scrollIntoView({block:'nearest'});}
     }catch(err){report(err.message,true);}
@@ -128,7 +97,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
       if(!ready)throw Error('העדכון טרם זמין. לחצו שוב על סקירה בעוד רגע.');
       if(active()){
         upgrade.hidden=true;
-        if(upgradingOnly)await reload('קליניקת הבדיקה עודכנה. אפשר לשמור נייד או מייל בלבד.',false);
+        if(upgradingOnly)await reload('הקליניקה עודכנה. אפשר לשמור נייד או מייל בלבד.',false);
         else confirmSelection();
       }
     }catch(err){report(err.message,true);}
@@ -152,7 +121,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
       }
       message='נשמרו '+done+' שינויים ב־TheraPay. לא בוצע שינוי ב־Morning.';
     }catch(err){failed=true;message='השמירה נעצרה. '+err.message+' חלק מהשינויים עשויים להישמר. בדקו שוב לפני ניסיון נוסף.';}
-    finally{lock(false);confirm.hidden=true;review.innerHTML='';changes=[];}
+    finally{lock(false);confirm.hidden=true;review.innerHTML='';selection=null;}
     if(active()){
       report(message,failed);
       try{await reload(message,failed);}catch{report(message+' רענון הקליניקה לא הושלם.',true);}

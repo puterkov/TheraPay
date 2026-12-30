@@ -6,9 +6,9 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=contact1')","await loadVisits()")
+  .replace("await import('./visits/clinic.js?v=contacts2')","await loadVisits()")
   .replace("await import('./visits/activation.js?v=live1')","await loadActivation()")
-  .replace("await import('./onboarding/morning-panel.js?v=contact1')","await loadMorning()");
+  .replace("await import('./onboarding/morning-panel.js?v=contacts2')","await loadMorning()");
 const approved=source.match(/tag==='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint=env==='production'?'https://script.google.com/macros/s/LIVE/exec':'sandbox';
@@ -154,6 +154,6 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
 test('visit recipients use Israeli international format and missing numbers never open a chooser',()=>{
   for(const value of ['052-000-0002','+972 52 000 0002','00972520000002','520000002','+972 (0)52-000-0002'])
     assert.equal(visitNumber(value),'972520000002');
-  for(const value of [null,undefined,'','123','bad0520000002'])assert.equal(visitNumber(value),'');
+  for(const value of [null,undefined,'','123','bad0520000002','021234567','0771234567'])assert.equal(visitNumber(value),'');
   assert.ok(!readFileSync('visits/clinic.js','utf8').includes('wa.me/?'));
 });

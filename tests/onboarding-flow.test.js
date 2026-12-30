@@ -171,19 +171,20 @@ test('real setup refuses an existing sandbox clinic without changing its saved c
  f.element('wizard-form').elements.existingPassword={value:'Password1!'};f.context.clinicRequest=async()=>({environment:'sandbox',clinicSettings:{onboardingComplete:true}});
  await assert.rejects(f.run('resumeClinic()'),/הקליניקה הקיימת מחוברת/);assert.equal(f.api.state.finished,false);assert.equal(f.api.state.morning.environment,'production');
 });
-for(const env of ['production'])test(env+' setup preselects only explicit active records, filters missing contacts and allows opting out',()=>{
+for(const env of ['production','sandbox'])test(env+' setup starts empty and only allows selection of active clients',()=>{
  const f=fixture(false,new Map(),'?environment='+env);
  const clients=[...SAMPLE_CLIENTS,{id:'unknown',name:'Unknown'}].map(c=>f.context.mapForImport(c));
  const s=f.api.state;Object.assign(s,{clients,step:4,clientsLoaded:true});f.api.render();
- assert.deepEqual(clients.map(c=>c.selected),[true,true,true,false,false]);
+ assert.deepEqual(clients.map(c=>c.selected),[false,false,false,false,false]);
  assert.match(f.element('morning-filters').innerHTML,/3 פעילים · 1 לא פעילים · 1 ללא סטטוס/);
  assert.doesNotMatch(f.element('client-picker').innerHTML,/DEMO-004|Unknown/);
  const toggle=(id,checked)=>f.documentListeners.find(e=>e.type==='change').fn({target:{id,checked,dataset:{}}});
  toggle('include-inactive',true);assert.match(f.element('client-picker').innerHTML,/DEMO-004"  disabled/);
- toggle('only-incomplete',true);assert.equal((f.element('client-picker').innerHTML.match(/<article/g)||[]).length,2);
- toggle('active-all',false);assert.equal(clients.filter(c=>c.selected).length,0);
- toggle('active-all',true);assert.equal(clients.filter(c=>c.selected).length,3);
- const live=fixture(false,new Map(),'?environment=production');assert.equal(live.context.mapForImport(SAMPLE_CLIENTS[0]).selected,true);
+ assert.doesNotMatch(f.element('morning-filters').innerHTML,/active-all/);
+ const mark=clientId=>f.documentListeners.find(e=>e.type==='change').fn({target:{dataset:{clientId},type:'checkbox',checked:true}});
+ mark('DEMO-004');mark('DEMO-003');assert.equal(clients.filter(c=>c.selected).length,1);
+ assert.equal(clients[2].selected,true);assert.match(f.element('client-picker').innerHTML,/data-client-field="email"/);
+ toggle('only-incomplete',true);assert.doesNotMatch(f.element('client-picker').innerHTML,/<article/);
 });
 for(const environment of ['production','sandbox'])test('interrupted '+environment+' setup resumes with only the clinic password and auto-loads active clients',async()=>{
  const session=new Map(),f=fixture(false,session,'?environment='+environment);
@@ -204,7 +205,7 @@ for(const environment of ['production','sandbox'])test('interrupted '+environmen
  f.element('wizard-form').elements.existingPassword={value:'Password1!'};
  await f.api.next();assert.equal(s.step,4);assert.ok(s.clientsLoaded);
  assert.deepEqual(actions,['pilotProbe','getAllData','getMorningClientsPage']);
- assert.equal(s.clients.filter(c=>c.selected).length,environment==='sandbox'?0:3);assert.equal(s.clinic.defaultRate,410);
+ assert.equal(s.clients.filter(c=>c.selected).length,0);assert.equal(s.clinic.defaultRate,410);
  f.element('wizard-back').listeners.click();assert.equal(s.step,3);
  assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret|Password1!/);
  assert.match(f.element('wizard-content').innerHTML,/החיבור ל־Morning נשמר/);
@@ -243,8 +244,8 @@ test('recovery after client loading fails can retry without any further login or
  assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret/);
  await f.api.next();assert.equal(reads,1);assert.equal(loads,2);assert.equal(s.step,4);
 });
-test('sandbox selection saves a draft before templates, retries failures and imports only selected contacts at final confirmation',async()=>{
- const f=fixture(false,new Map(),'?environment=sandbox'),s=f.api.state;
+for(const env of ['production','sandbox'])test(env+' selection saves a draft before templates, retries failures and imports only selected contacts at final confirmation',async()=>{
+ const f=fixture(false,new Map(),'?environment='+env),s=f.api.state;
  Object.assign(s,{step:4,initialized:true,clientsLoaded:true,activeToken:'test',profile:{name:'Owner',email:'test@example.org'},clinic:{clinicName:'test',password:'Password1!',passwordConfirm:'Password1!',defaultRate:360},resources:{backendUrl:'https://script.google.com/macros/s/demo/exec'}});
  s.clients=[...SAMPLE_CLIENTS,{id:'extra',name:'blank',active:true,phone:'021234567'}].map(c=>f.context.mapForImport(c));
  let snapshot={complete:true,clients:s.clients},blocked=true,partial=true;
@@ -277,4 +278,26 @@ test('sandbox selection saves a draft before templates, retries failures and imp
  assert.ok(!actions.includes('completeOnboarding'));
  partial=false;await f.api.next();assert.equal(s.finished,true);assert.equal(snapshot,null);
  assert.equal(actions.at(-1),'completeOnboarding');
+});
+test('production summary authorizes only the edited contacts for each batch',async()=>{
+ const f=fixture(false),s=f.api.state;
+ Object.assign(s,{step:6,initialized:true,activeToken:'test',profile:{name:'Owner',email:'test@example.org'},clinic:{clinicName:'test',password:'Password1!',passwordConfirm:'Password1!',defaultRate:360},resources:{backendUrl:'https://script.google.com/macros/s/demo/exec'}});
+ s.clients=Array.from({length:21},(_,i)=>({...f.context.mapForImport({id:'M'+i,name:'Test '+i,active:true,emails:['p'+i+'@example.org']}),selected:true}));
+ s.clients[0].phone='0541234567';s.clients[1].email='edit@example.org';
+ const batches=[];
+ f.context.localStorage={setItem(){},removeItem(){}};
+ f.context.clinicRequest=async(url,action,payload)=>{
+   if(action==='importMorningClients'){
+     batches.push(payload);
+     return {imported:payload.clients.map(c=>({morningId:c.morningId,patientId:'PAT-'+c.morningId}))};
+   }
+   return {success:true};
+ };
+ await assert.rejects(f.api.next(),/יש לאשר/);assert.equal(batches.length,0);
+ f.element('approve-contact-updates').checked=true;await f.api.next();
+ assert.equal(batches.length,2);assert.equal(batches[0].allowContactUpdates,true);
+ assert.equal(batches[0].clients[0].approveMobile,true);assert.equal(batches[0].clients[0].approveEmail,false);
+ assert.equal(batches[0].clients[1].approveMobile,false);assert.equal(batches[0].clients[1].approveEmail,true);
+ assert.equal(batches[0].clients[2].approveEmail,undefined);assert.equal(batches[1].allowContactUpdates,false);
+ assert.equal(s.finished,true);
 });

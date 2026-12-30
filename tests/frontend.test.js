@@ -232,9 +232,9 @@ test('invoice keeps a single spinner through refresh and announces success only 
   await form.listeners.submit({preventDefault(){},target:form});assert.equal(f.calls.filter(c=>c.action==='createMorningDoc').length,1);
   finishRefresh(data);await pending;assert.equal(f.elements['pay-progress'].hidden,true);assert.equal(f.elements.pay.open,false);assert.equal(f.run('state.view'),'collection');assert.match(f.elements.notice.textContent,/נשלח אל/);assert.equal(f.calls.filter(c=>c.action==='getTasks').length,0);
 });
-test('sandbox email-only and landline patients have manual reminders and no WhatsApp recipient',async()=>{
+for(const env of ['production','sandbox'])test(env+' email-only and landline patients have manual reminders and no WhatsApp recipient',async()=>{
  for(const phone of ['','021234567','0501234567']){
-  const f=fixture();Object.assign(f.data.patients[0],{phone,email:'person@example.org'});await f.connect();
+  const f=fixture();f.data.environment=env;Object.assign(f.data.patients[0],{phone,email:'person@example.org'});await f.connect();
   f.run('editRecord("patient","p1")');
   assert.equal(f.elements['patient-form'].elements.email.value,'person@example.org');
   assert.equal(f.elements['patient-form'].elements.phone.required,false);

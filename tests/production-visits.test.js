@@ -1,3 +1,4 @@
+import {contactBootstrap,contactCore} from '../onboarding/contact-policy.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -9,7 +10,7 @@ import {backendFiles} from '../onboarding/google.js';
 
 const core=readFileSync('apps-script/Code.gs','utf8'),bootstrap=readFileSync('distribution/ClinicBootstrap.gs','utf8');
 const resource={ownerEmail:'owner@example.org',spreadsheetId:'sheet',bootstrapSecret:'demo'};
-const files=backendFiles(liveCore(core),bootstrap,resource);
+const files=backendFiles(liveCore(contactCore(core,'production')),contactBootstrap(bootstrap,'production'),resource);
 const token='a'.repeat(64),other='b'.repeat(64);
 const hash=t=>createHash('sha256').update(t).digest('hex');
 const slot=new Date(Date.now()+604800000).toISOString().slice(0,10)+'T10:00';
@@ -48,7 +49,9 @@ function clinic(env='production'){
 
 test('fresh production asset and authorized upgrade yield identical private scripts',()=>{
  const old=backendFiles(core,bootstrap,resource);
- assert.deepEqual(liveFiles(old,resource),files);
+ const upgrade=files=>files.map(f=>f.name==='Code'?{...f,source:contactCore(f.source,'production')}:f.name==='OnboardingBootstrap'?{...f,source:contactBootstrap(f.source,'production')}:f);
+ assert.deepEqual(liveFiles(upgrade(old),resource),files);
+ assert.deepEqual(upgrade(liveFiles(old,resource)),files);
  assert.deepEqual(liveFiles(files,resource),files);
  assert.throws(()=>liveFiles(old,{...resource,ownerEmail:'another@example.org'}));
  assert.throws(()=>liveCore(core.replace('req.accessToken!==secret','false')));
