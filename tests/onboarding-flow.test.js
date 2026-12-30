@@ -185,3 +185,61 @@ for(const env of ['sandbox','production'])test(env+' setup preselects only expli
  toggle('active-all',true);assert.equal(clients.filter(c=>c.selected).length,3);
  const live=fixture(false,new Map(),'?environment=production');assert.equal(live.context.mapForImport(SAMPLE_CLIENTS[0]).selected,true);
 });
+for(const environment of ['production','sandbox'])test('interrupted '+environment+' setup resumes with only the clinic password and auto-loads active clients',async()=>{
+ const session=new Map(),f=fixture(false,session,'?environment='+environment);
+ const s=f.api.state,actions=[];
+ Object.assign(s,{step:1,profile:{name:'Owner',email:'owner@example.com'},resources:{scriptId:'S',spreadsheetId:'sheet',bootstrapSecret:'probe-only',backendUrl:'https://script.google.com/macros/s/TEST/exec'}});
+ f.context.clinicRequest=async(url,action,payload)=>{
+   actions.push(action);
+   assert.ok(!('morningKey' in payload||'morningSecret' in payload));
+   if(action==='pilotProbe')return {initialized:true};
+   assert.equal(payload.accessToken,'Password1!');
+   if(action==='getAllData')return {environment,morningConfigured:true,clinicSettings:{clinicName:'Clinic',defaultRate:410,onboardingComplete:false}};
+   assert.equal(action,'getMorningClientsPage');return {items:SAMPLE_CLIENTS};
+ };
+ f.context.clientLoadCache=()=>({});
+ f.context.loadClientPages=async({requestPage,mapClient})=>(await requestPage(1)).items.map(mapClient);
+ await f.api.next();assert.equal(s.step,1);
+ assert.match(f.element('wizard-content').innerHTML,/existingPassword/);
+ f.element('wizard-form').elements.existingPassword={value:'Password1!'};
+ await f.api.next();assert.equal(s.step,4);assert.ok(s.clientsLoaded);
+ assert.deepEqual(actions,['pilotProbe','getAllData','getMorningClientsPage']);
+ assert.equal(s.clients.filter(c=>c.selected).length,3);assert.equal(s.clinic.defaultRate,410);
+ f.element('wizard-back').listeners.click();assert.equal(s.step,3);
+ assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret|Password1!/);
+ assert.match(f.element('wizard-content').innerHTML,/החיבור ל־Morning נשמר/);
+ assert.equal(f.element('wizard-back').hidden,true);
+ assert.doesNotMatch([...session.values()].join(''),/Password1!|probe-only/);
+});
+test('lost response after saving Morning checks the existing clinic without resending keys',async()=>{
+ const f=fixture(false),s=f.api.state,calls=[];
+ Object.assign(s,{step:3,resourcesReady:true,resources:{scriptId:'s',bootstrapSecret:'proof'},clinic:{clinicName:'Clinic',password:'Password1!',passwordConfirm:'Password1!',defaultRate:350}});
+ f.element('wizard-form').elements={morningKey:{value:'fake-ID'},morningSecret:{value:'fake-secret'}};
+ f.context.clinicRequest=async(url,action,payload)=>{
+  calls.push(action);
+  if(action==='initializeClinic')throw Error('request timed out');
+  assert.equal(action,'pilotProbe');assert.deepEqual(Object.keys(payload),['bootstrapToken']);return {initialized:true};
+ };
+ await f.api.next();assert.equal(s.step,1);assert.equal(s.morning.key,'');assert.equal(s.morning.secret,'');
+ assert.match(f.element('wizard-content').innerHTML,/existingPassword/);
+ assert.doesNotMatch(f.element('wizard-content').innerHTML,/fake-ID|fake-secret|morningKey|morningSecret/);
+ assert.deepEqual(calls,['initializeClinic','pilotProbe']);
+});
+test('a rejected Morning connection remains editable and cannot claim success',async()=>{
+ const f=fixture(false),s=f.api.state;
+ Object.assign(s,{step:3,resources:{bootstrapSecret:'proof'},clinic:{clinicName:'Clinic',password:'Password1!',passwordConfirm:'Password1!',defaultRate:350}});
+ f.element('wizard-form').elements={morningKey:{value:'fake-ID'},morningSecret:{value:'fake-secret'}};
+ f.context.clinicRequest=async(url,action)=>{if(action==='initializeClinic')throw Error('credentials rejected');return {initialized:false};};
+ await assert.rejects(f.api.next(),/credentials rejected/);assert.equal(s.step,3);assert.equal(s.initialized,false);
+ f.api.render();assert.match(f.element('wizard-content').innerHTML,/name="morningKey"/);
+});
+test('recovery after client loading fails can retry without any further login or key entry',async()=>{
+ const f=fixture(false),s=f.api.state;let loads=0,reads=0;
+ Object.assign(s,{step:1,resources:{initialized:true}});
+ f.element('wizard-form').elements.existingPassword={value:'Password1!'};
+ f.context.clinicRequest=async(url,action)=>{reads++;assert.equal(action,'getAllData');return {environment:'production',morningConfigured:true,clinicSettings:{clinicName:'Clinic'}};};
+ f.context.loadClients=async()=>{if(++loads===1)throw Error('load failed');s.clientsLoaded=true;};
+ await assert.rejects(f.api.next(),/load failed/);assert.equal(s.step,3);
+ assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret/);
+ await f.api.next();assert.equal(reads,1);assert.equal(loads,2);assert.equal(s.step,4);
+});
