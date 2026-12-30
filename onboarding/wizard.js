@@ -1,7 +1,8 @@
+import {readFresh,mergeDraft,checkCards} from './refresh.js?v=phones1';
 import {clientLoadCache,loadClientPages} from './client-loader.js';
 import {upgradePasswordPolicy} from './upgrade.js';
 import {onboardingConfig as config} from '../onboarding-config.js';
-import {mobileOnly,STEPS,DEFAULT_EMAIL,DEFAULT_WHATSAPP,validateProfile,validateClinic,mapMorningClient,validateSelection,contactChanges,selectedPayload,formatTemplate,readAccountResources,saveAccountResources,saveSetupProgress,readSetupProgress,clearSetupProgress} from './model.js?v=contacts2';
+import {mobileOnly,STEPS,DEFAULT_EMAIL,DEFAULT_WHATSAPP,validateProfile,validateClinic,mapMorningClient,validateSelection,contactChanges,selectedPayload,formatTemplate,readAccountResources,saveAccountResources,saveSetupProgress,readSetupProgress,clearSetupProgress} from './model.js?v=phones1';
 import {GOOGLE_SCOPES,provisionWorkspace,clinicRequest,googleRequest,registerIdentity} from './google.js';
 import {prepareOwnerAuthorization} from './authorization.js';
 import {SAMPLE_CLIENTS} from './demo.js';
@@ -79,7 +80,7 @@ function filterImport(errors){
   const all=state.clients,active=all.filter(c=>c.active===true),inactive=all.filter(c=>c.active===false).length;
   const incomplete=Object.keys(errors).length;
   const summary=$('morning-filters');
-  if(summary)summary.innerHTML='<div class="wizard-info"><strong>'+all.length+' לקוחות ב־Morning</strong>'+
+  if(summary)summary.innerHTML=refreshTools()+'<div class="wizard-info"><strong>'+all.length+' לקוחות ב־Morning</strong>'+
     '<p>'+active.length+' פעילים · '+inactive+' לא פעילים'+(all.length>active.length+inactive?' · '+(all.length-active.length-inactive)+' ללא סטטוס':'')+'</p>'+
     '<label class="inline-checkbox"><input type="checkbox" id="include-inactive" '+(state.includeInactive?'checked':'')+'>הצגת לא פעילים וחסרי סטטוס לעיון בלבד</label>'+
     '<label class="inline-checkbox"><input type="checkbox" id="only-incomplete" '+(state.onlyIncomplete?'checked':'')+'>נבחרים עם פרטים חסרים בלבד ('+incomplete+')</label></div>';
@@ -93,7 +94,7 @@ let gisPromise;
 function loadGis(){if(window.google?.accounts)return Promise.resolve();if(!gisPromise)gisPromise=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.referrerPolicy=location.protocol==='http:'?'no-referrer-when-downgrade':'strict-origin-when-cross-origin';script.async=true;script.onload=resolve;script.onerror=()=>reject(new Error('לא ניתן לטעון את חיבור Google.'));document.head.append(script);});return gisPromise;}
 async function mountGoogleIdentity(){try{await loadGis();if(!$('google-signin'))return;google.accounts.id.initialize({client_id:config.googleClientId,auto_select:false,callback:response=>{try{const claims=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))));if(state.recovering&&String(claims.email).toLowerCase()!==state.profile.email.toLowerCase())throw new Error('בחרו את חשבון Google שבו התחלתם את ההקמה, או לחצו על התחלה עם חשבון אחר.');state.identityToken=response.credential;state.profile.email=claims.email;state.profile.name=state.profile.name||claims.name||'';render();}catch(error){showError(error.message||'לא ניתן לקרוא את זיהוי Google. נסו להתחבר שוב.');}}});google.accounts.id.renderButton($('google-signin'),{type:'standard',theme:'outline',size:'large',text:'continue_with',locale:'he'});}catch(error){showError(error.message);}}
 function requestGoogleAccess(){return new Promise((resolve,reject)=>{const client=google.accounts.oauth2.initTokenClient({client_id:config.googleClientId,scope:GOOGLE_SCOPES.join(' '),hint:state.profile.email,callback:response=>response.access_token?resolve(response.access_token):reject(new Error('Google לא אישר את ההרשאות')),error_callback:()=>reject(new Error('החיבור ל־Google לא הושלם. אפשר לנסות שוב.'))});client.requestAccessToken({prompt:'consent'});});}
-async function connectWorkspace(){if(demo){state.resources={spreadsheetId:'DEMO-SHEET',scriptId:'DEMO-SCRIPT',backendUrl:'',ownerEmail:state.profile.email};state.resourcesReady=true;render();return;}await loadGis();const accessPromise=requestGoogleAccess();progress('ממתין לאישור Google…');state.googleToken=await accessPromise;const owner=await googleRequest(state.googleToken,'https://www.googleapis.com/oauth2/v3/userinfo');if(String(owner.email).toLowerCase()!==state.profile.email.toLowerCase()||!owner.email_verified)throw new Error('יש לבחור את אותו חשבון Google שאיתו התחברת.');progress('מכין את סביבת הקליניקה…');const [core,bootstrap]=await Promise.all([requestedEnvironment==='production'?'clinic-live.gs':'clinic-core.gs',requestedEnvironment==='sandbox'?'ClinicSandbox.gs':'ClinicMorning.gs'].map(async name=>{const response=await fetch('./onboarding/assets/'+name);if(!response.ok)throw new Error('קובצי ההקמה חסרים.');return response.text();}));try{state.resources=await provisionWorkspace({token:state.googleToken,ownerEmail:owner.email,clinicName:state.profile.name,metadata:resourceMetadata(),core,bootstrap,registryUrl:config.registryUrl,checkpoint:meta=>{checkpoint(meta);state.resources={...state.resources,...meta};},progress});}catch(error){if(error.code==='SCRIPT_API_PERMISSION_REQUIRED')state.apiSettingsOpened=false;render();throw error;}render();if(!state.resources.createdFresh)await upgradePasswordPolicy({token:state.googleToken,resources:state.resources,ownerEmail:state.profile.email,progress});await verifyOrPrepareAuthorization();}
+async function connectWorkspace(){if(demo){state.resources={spreadsheetId:'DEMO-SHEET',scriptId:'DEMO-SCRIPT',backendUrl:'',ownerEmail:state.profile.email};state.resourcesReady=true;render();return;}await loadGis();const accessPromise=requestGoogleAccess();progress('ממתין לאישור Google…');state.googleToken=await accessPromise;const owner=await googleRequest(state.googleToken,'https://www.googleapis.com/oauth2/v3/userinfo');if(String(owner.email).toLowerCase()!==state.profile.email.toLowerCase()||!owner.email_verified)throw new Error('יש לבחור את אותו חשבון Google שאיתו התחברת.');progress('מכין את סביבת הקליניקה…');const [core,bootstrap]=await Promise.all([requestedEnvironment==='production'?'clinic-live.gs':'clinic-core.gs',requestedEnvironment==='sandbox'?'ClinicSandbox.gs':'ClinicMorning.gs'].map(async name=>{const response=await fetch('./onboarding/assets/'+name,{cache:'no-cache'});if(!response.ok)throw new Error('קובצי ההקמה חסרים.');return response.text();}));try{state.resources=await provisionWorkspace({token:state.googleToken,ownerEmail:owner.email,clinicName:state.profile.name,metadata:resourceMetadata(),core,bootstrap,registryUrl:config.registryUrl,checkpoint:meta=>{checkpoint(meta);state.resources={...state.resources,...meta};},progress});}catch(error){if(error.code==='SCRIPT_API_PERMISSION_REQUIRED')state.apiSettingsOpened=false;render();throw error;}render();if(!state.resources.createdFresh)await upgradePasswordPolicy({token:state.googleToken,resources:state.resources,ownerEmail:state.profile.email,progress});await verifyOrPrepareAuthorization();}
 async function verifyOrPrepareAuthorization(){
  try{await probe();}
  catch(error){
@@ -121,7 +122,7 @@ async function testMorning(){
  progress('בודק חיבור ל־Morning ללא הפקת מסמך…');
  try{
   const initialized=await clinicRequest(state.resources.backendUrl,'initializeClinic',{bootstrapToken:state.resources.bootstrapSecret,password:state.clinic.password,clinicName:state.clinic.clinicName,defaultRate:Number(state.clinic.defaultRate),morningKey:state.morning.key,morningSecret:state.morning.secret,environment:state.morning.environment,registrationReceipt:state.receipt});
-  state.upgradeContacts=initialized.contactPolicy!==1;
+  state.upgradeContacts=initialized.contactPolicy!==1||initialized.phoneLookup!==1;
  }catch(error){
   // A lost response can follow a successful save. Check without sending the keys again.
   if(!state.resources.bootstrapSecret)throw error;
@@ -139,6 +140,60 @@ async function testMorning(){
 }
 let loadingCache;
 function getLoadingCache(){if(!loadingCache)loadingCache=clientLoadCache({storage:localStorage,ownerEmail:state.profile.email,spreadsheetId:state.resources.spreadsheetId+':'+requestedEnvironment+'-contacts-1',password:state.activeToken});return loadingCache;}
+function readClinic(action,body){
+ return clinicRequest(state.resources.backendUrl,action,{accessToken:state.activeToken,...body});
+}
+function refreshTools(){
+ if(demo||!state.clientsLoaded)return '';
+ return '<button type="button" id="refresh-morning" class="secondary">רענון נתונים מ־Morning</button>'+
+  (state.upgradeContacts?'<p class="wizard-small">כדי לבדוק נייד חסר ישירות בכרטיס הלקוח נדרש עדכון חד־פעמי של הקליניקה.</p><button type="button" class="quiet" id="upgrade-phones">עדכון הקליניקה דרך Google</button>':'')+
+  '<p role="status" class="wizard-small" id="phone-status">'+esc(state.refreshMessage||'')+'</p>';
+}
+async function storeDraft(clients){
+ const cache=getLoadingCache(),snapshot=await cache.read();
+ if(!snapshot?.complete)throw Error('לא ניתן לאמת את טעינת הרשימה. טענו אותה מחדש.');
+ await cache.write({...snapshot,clients});
+}
+async function refreshMorning(){
+ const fresh=await readFresh(page=>readClinic('getMorningClientsPage',{page}),progress);
+ const ids=new Set(state.clients.filter(c=>c.selected).map(c=>c.id));
+ if(!state.upgradeContacts)await checkCards(fresh.clients,ids,readClinic,requestedEnvironment,progress);
+ const {merged,unavailable}=mergeDraft(state.clients,fresh.clients,mapForImport);
+ await getLoadingCache().write({...fresh,clients:merged});
+ state.clients=merged;state.removedSelections=unavailable;
+ state.refreshMessage='הרשימה עודכנה. העריכות שביצעת נשמרו.'+
+  (unavailable?' הוסרו מהבחירה '+unavailable+' לקוחות שכבר אינם פעילים או אינם זמינים.':'');
+ if(!Object.keys(validateSelection(merged,true)).length)state.onlyIncomplete=false;
+ renderClients();
+}
+async function checkSelected(c){
+ const card={id:c.id,active:c.active};
+ const result=await checkCards([card],new Set([c.id]),readClinic,requestedEnvironment,progress);
+ const phone=result.get(c.id);
+ if(phone){
+   c.originalPhone=phone;
+   if(!c.phoneEdited)c.phone=phone;
+ }
+ if(!Object.keys(validateSelection(state.clients,true)).length)state.onlyIncomplete=false;
+ state.refreshMessage=phone?'הנייד הושלם מכרטיס הלקוח ב־Morning.':'לא נמצא נייד תקין בכרטיס הלקוח. אפשר להמשיך עם מייל.';
+ renderClients();
+}
+async function upgradeForPhones(){
+     const endpoint=state.resources.backendUrl;
+     const sync=await import('../visits/sync.js?v=phones1');
+     await sync.loadGoogle();
+     await sync.activateSync(endpoint,()=>state.resources.backendUrl===endpoint&&state.morning.environment===requestedEnvironment,progress,requestedEnvironment==='production',true);
+     let check;
+     for(let attempt=0;attempt<6;attempt++){
+       if(attempt)await new Promise(resolve=>setTimeout(resolve,2500));
+       try{check=await clinicRequest(endpoint,'morningSyncVersion',{accessToken:state.activeToken});}
+       catch(error){if(error.code!=='VALIDATION'||!error.message.includes('לא מוכרת'))throw error;}
+       if(check?.contactPolicy===1&&check.phoneLookup===1)break;
+     }
+     if(check?.environment!==requestedEnvironment||check?.contactPolicy!==1||check.phoneLookup!==1)throw Error('העדכון טרם הושלם. נסו שוב בעוד רגע.');
+     state.upgradeContacts=false;
+     if(state.step===4)renderClients();
+}
 async function loadClients(){
  if(state.clientsLoaded)return;
  if(demo){state.clients=SAMPLE_CLIENTS.map(mapForImport);state.clientsLoaded=true;renderClients();return;}
@@ -190,28 +245,18 @@ async function next(){
  assertValid(validateSelection(state.clients,true));
  if(!demo){
    progress('שומר את הבחירה במכשיר הזה…');
-   const cache=getLoadingCache(),snapshot=await cache.read();
-   if(!snapshot?.complete)throw Error('לא ניתן לאמת את טעינת הרשימה. טענו אותה מחדש.');
-   await cache.write({...snapshot,clients:state.clients});
+   await storeDraft(state.clients);
  }
  state.onlyIncomplete=false;
  }
  if(state.step===5&&(!state.emailTemplate.trim()||!state.whatsappTemplate.trim()))throw new Error('יש להשלים את שני נוסחי ההודעה');
  if(state.step===6){
    if(state.upgradeContacts&&state.clients.some(c=>c.selected)){
-     const endpoint=state.resources.backendUrl;
-     const sync=await import('../visits/sync.js?v=contacts2');
-     await sync.loadGoogle();
-     await sync.activateSync(endpoint,()=>state.resources.backendUrl===endpoint&&state.morning.environment===requestedEnvironment,progress,requestedEnvironment==='production',true);
-     let check;
-     for(let attempt=0;attempt<6;attempt++){
-       if(attempt)await new Promise(resolve=>setTimeout(resolve,2500));
-       try{check=await clinicRequest(endpoint,'morningSyncVersion',{accessToken:state.activeToken});}
-       catch(error){if(error.code!=='VALIDATION'||!error.message.includes('לא מוכרת'))throw error;}
-       if(check?.contactPolicy===1)break;
-     }
-     if(check?.environment!==requestedEnvironment||check?.contactPolicy!==1)throw Error('העדכון טרם הושלם. נסו שוב בעוד רגע.');
-     state.upgradeContacts=false;render();return;
+     await upgradeForPhones();
+     try{await refreshMorning();}
+     catch(error){state.step=4;render();throw error;}
+     if(state.removedSelections||Object.keys(validateSelection(state.clients,true)).length)state.step=4;
+     render();return;
    }
    await finish();return;
  }
@@ -234,18 +279,31 @@ async function preparePasswordReset(){
   render();
  });
 }
-document.addEventListener('click',e=>{if(e.target.closest('#restart-client-load')){work(async()=>{getLoadingCache().clear();loadingCache=null;state.clients=[];state.clientsLoaded=false;state.clientsPage=0;state.search='';state.onlyIncomplete=false;await loadClients();state.step=4;render();});return;}const pageButton=e.target.closest('[data-clients-page]');if(pageButton&&!state.busy){state.clientsPage+=pageButton.dataset.clientsPage==='next'?1:-1;renderClients();$('client-picker').scrollIntoView({block:'start'});return;}if(e.target.closest('#forgot-password'))preparePasswordReset().catch(error=>showError(error.message));});
+document.addEventListener('click',e=>{if(e.target.closest('#refresh-morning,#upgrade-phones')&&state.step===4&&!demo&&state.clientsLoaded){
+ work(async()=>{
+   state.refreshMessage='';
+   if(e.target.closest('#upgrade-phones')){
+     await storeDraft(state.clients);
+     await upgradeForPhones();
+   }
+   await refreshMorning();
+ });return;
+}
+if(e.target.closest('#restart-client-load')){work(async()=>{if(state.clientsLoaded){
+  await refreshMorning();state.step=4;render();return;
+}
+getLoadingCache().clear();loadingCache=null;state.clients=[];state.clientsLoaded=false;state.clientsPage=0;state.search='';state.onlyIncomplete=false;await loadClients();state.step=4;render();});return;}const pageButton=e.target.closest('[data-clients-page]');if(pageButton&&!state.busy){state.clientsPage+=pageButton.dataset.clientsPage==='next'?1:-1;renderClients();$('client-picker').scrollIntoView({block:'start'});return;}if(e.target.closest('#forgot-password'))preparePasswordReset().catch(error=>showError(error.message));});
 async function resumeClinic(){const token=$('wizard-form').elements.existingPassword.value;if(!token)throw new Error('יש להזין את סיסמת הקליניקה. אם אינכם זוכרים אותה, לחצו על ״שכחתי את סיסמת הקליניקה״.');progress('בודק את החיבור השמור לקליניקה…');const data=await clinicRequest(state.resources.backendUrl,'getAllData',{accessToken:token});if(data.environment&&data.environment!==requestedEnvironment)throw new Error('הקליניקה הקיימת מחוברת לחשבון Morning אחר מהמסלול שנבחר. פתחו אותה בקישור ההקמה המתאים. החיבור הקיים לא שונה.');if(!data.clinicSettings?.onboardingComplete&&(data.morningConfigured===false||data.environment!==requestedEnvironment))throw Error('לא ניתן לאמת את חיבור Morning השמור. בדקו שנכנסתם לחשבון הנכון.');state.clinic.clinicName=data.clinicSettings?.clinicName||state.clinic.clinicName;state.clinic.defaultRate=data.clinicSettings?.defaultRate||350;if(data.clinicSettings?.onboardingComplete){persistLogin(token);state.finished=true;state.activeToken='';state.clinic.password='';state.clinic.passwordConfirm='';state.morning.key='';state.morning.secret='';state.googleToken='';state.identityToken='';state.resources.bootstrapSecret='';render();return;}
  state.clinic.password=token;state.clinic.passwordConfirm=token;
  state.morning.environment=data.environment;
  state.emailTemplate=data.clinicSettings?.emailTemplate||DEFAULT_EMAIL;
  state.whatsappTemplate=data.clinicSettings?.whatsappTemplate||DEFAULT_WHATSAPP;
  useSavedMorning(token);
- state.upgradeContacts=data.contactPolicy!==1;
+ state.upgradeContacts=data.contactPolicy!==1||data.phoneLookup!==1;
  await loadClients();
  state.step=4;render();window.scrollTo({top:0});
 }
-document.addEventListener('input',e=>{const field=e.target.dataset.clientField,id=e.target.dataset.clientId;if(field&&id){const c=state.clients.find(c=>c.id===id);c[field]=e.target.value;if(field==='rate')c.rateEdited=true;
+document.addEventListener('input',e=>{const field=e.target.dataset.clientField,id=e.target.dataset.clientId;if(field&&id){const c=state.clients.find(c=>c.id===id);c[field]=e.target.value;if(['rate','email','phone'].includes(field))c[field+'Edited']=true;
   {
     // Preserve focus and the pending click when an editor loses focus.
     const row=e.target.closest('article'),item=c;
@@ -268,7 +326,12 @@ document.addEventListener('change',e=>{
   if(e.target.type!=='checkbox')return;
   const c=state.clients.find(c=>c.id===e.target.dataset.clientId);if(e.target.type==='checkbox')c.selected=e.target.checked&&(!activeImport()||c.active===true);
  if(activeImport()&&state.onlyIncomplete&&!Object.keys(validateSelection(state.clients,true)).length)state.onlyIncomplete=false;
- renderClients();}});
+ state.refreshMessage='';
+ renderClients();
+ if(!demo&&c.selected&&!c.originalPhone&&!c.phone&&!c.phoneEdited&&!state.upgradeContacts){
+   work(()=>checkSelected(c));
+ }
+}});
 if(!demo){try{const saved=readSetupProgress(sessionStorage);if(saved&&saved.environment===requestedEnvironment){state.profile=saved.profile;state.clinic.clinicName=saved.clinicName;state.clinic.defaultRate=saved.defaultRate;state.morning.environment=saved.environment;state.apiSettingsOpened=saved.apiSettingsOpened;state.resources=resourceMetadata();state.step=1;state.recovering=true;}}catch{}}
 if(importPreview){
  state.step=4;state.clients=[...SAMPLE_CLIENTS,{id:'missing',name:'שירה שלו',active:true},...['עמית לב','מיכל טל','נטע צור','יואב הדר','שני רז','ליאור שחר','מאיה אור','עומר בר'].map((name,i)=>({id:'extra'+i,name,active:true,emails:['example'+i+'@example.org']}))].map(mapForImport);state.clientsLoaded=true;

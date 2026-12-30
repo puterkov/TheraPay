@@ -1,4 +1,4 @@
-import {mountMorningSync} from './morning-panel.js?v=contact1';
+import {mountMorningSync} from './morning-panel.js?v=phones1';
 const $=id=>document.getElementById(id);
 const esc=value=>{const span=document.createElement('span');span.textContent=String(value);return span.innerHTML.replaceAll('"','&quot;');};
 const clients=[

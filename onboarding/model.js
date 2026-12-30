@@ -2,15 +2,22 @@ export const STEPS=['היכרות','חשבון Google','הגדרות הקלינ�
 export const DEFAULT_EMAIL='שלום {patientName},\nמצורפת חשבונית מס־קבלה עבור הפגישות בחודש {month}, בסך {amount}.\nתודה,\n{clinicName}';
 export const DEFAULT_WHATSAPP='שלום {patientName},\nעבור הפגישות בתאריכים {dates}, בחודש {month}, הסכום לתשלום הוא {amount}.\nתודה,\n{clinicName}';
 export function validEmail(s){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s||'').trim());}
-export function normalizePhone(s){let n=String(s||'').replace(/[^\d+]/g,'');if(n.startsWith('+972'))n='0'+n.slice(4);if(n.startsWith('00972'))n='0'+n.slice(5);if(/^972\d+$/.test(n))n='0'+n.slice(3);if(/^5\d{8}$/.test(n))n='0'+n;return n;}
+export function normalizePhone(s){
+ let n=String(s||'').replace(/[^\d+]/g,'');
+ n=n.replace(/^(?:\+972|00972|972)0?(?=5\d{8}$)/,'0');
+ n=n.replace(/^(?:\+972|00972|972)(?=\d+$)/,'0');
+ return /^5\d{8}$/.test(n)?'0'+n:n;
+}
 export function validPhone(s){return /^0[2-9]\d{7,8}$/.test(normalizePhone(s));}
 export function validRate(n){return Number.isFinite(Number(n))&&Number(n)>0&&Math.abs(Number(n)*100-Math.round(Number(n)*100))<1e-6;}
 export function validateProfile(p){const e={};if(!String(p.name||'').trim()||p.name.length>100)e.name='יש להזין שם עד 100 תווים';if(!validEmail(p.email))e.email='יש להזין כתובת מייל תקינה';return e;}
 export function validClinicPassword(value){return typeof value==='string'&&value.length>=8&&value.length<=256&&/[A-Z]/.test(value)&&/[0-9]/.test(value)&&/[^\p{L}\p{N}\s]/u.test(value);}
 export function validateClinic(c){const e={};if(!String(c.clinicName||'').trim()||c.clinicName.length>100)e.clinicName='יש להזין שם קליניקה';if(!validClinicPassword(c.password))e.password='לפחות 8 תווים, כולל מספר, אות גדולה באנגלית ותו מיוחד';if(c.password!==c.passwordConfirm)e.passwordConfirm='הסיסמאות אינן זהות';if(!validRate(c.defaultRate))e.defaultRate='יש להזין תעריף חיובי, עד שתי ספרות אחרי הנקודה';return e;}
 export function mobileOnly(value){
- const s=String(value??'').trim();
+ const s=String(value??'').replace(/[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,'')
+   .replace(/[\p{Dash_Punctuation}\u2212]/gu,'-').trim();
  if(!/^\+?[\d\s()-]+$/.test(s))return '';
+ if(!/^(?:\+972|00972|972)?0?5\d{8}$/.test(s.replace(/[\s()-]/g,'')))return '';
  const phone=normalizePhone(s);
  return /^05\d{8}$/.test(phone)?phone:'';
 }

@@ -96,7 +96,7 @@ async function mountVisitSession(endpoint){
     const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
     if(!active()||live&&isTrial)return;
     const mountMorning=async()=>{
-      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=contacts2');
+      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=phones1');
       if(!active())return;
       mountMorningSync({$,esc,active,endpoint,state,signal:session.signal,
         request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},
@@ -149,6 +149,7 @@ async function load(options={}) {
     $('settings-result').textContent='';
     state.environment = data.environment;
     state.contactPolicy=data.contactPolicy;
+    state.phoneLookup=data.phoneLookup;
     void mountVisitSession(endpoint);
     state.morningConfigured = data.morningConfigured;
     state.emailDelivery = data.supportsEmailDelivery===true;state.optionalEmailDelivery=data.supportsOptionalEmailDelivery===true;state.supportsEditing=data.supportsEditing===true;

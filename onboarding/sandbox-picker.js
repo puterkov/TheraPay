@@ -1,7 +1,7 @@
-import {sandboxPlan_} from './contact-policy.js?v=contact1';
-import {mobileOnly,validEmail} from './model.js?v=contact1';
+import {sandboxPlan_} from './contact-policy.js?v=phones1';
+import {mobileOnly,validEmail} from './model.js?v=phones1';
 
-export function sandboxPicker({review,clients,state,esc,signal,changed}){
+export function sandboxPicker({review,clients,state,esc,signal,changed,previous,opened}){
  const rate=state.clinicSettings?.defaultRate||350;
  const local=new Map(state.patients.filter(p=>p.morningId).map(p=>[p.morningId,p]));
  const groups=new Map();
@@ -11,16 +11,27 @@ export function sandboxPicker({review,clients,state,esc,signal,changed}){
  }
  const items=clients.filter(c=>c.active===true||local.has(c.id)).map(c=>{
    const rows=groups.get(c.id)||[],patient=local.get(c.id);
-   return {c,patient,rows,expanded:false,changes:rows.filter(r=>r.kind).map(value=>({value,checked:true}))};
+   const saved=previous?.items.get(c.id);
+   const changes=rows.filter(r=>r.kind).map(value=>{
+     const prior=saved?.changes.get(value.kind);
+     // A newly proposed change on a selected patient must be reviewed.
+     const checked=prior?prior.checked:(value.kind==='add'||!saved?.expanded||previous.opening===c.id);
+     return {value,checked};
+   });
+   return {c,patient,rows,expanded:!!saved?.expanded,changes};
  });
  const labels={phone:'נייד',email:'מייל',status:'סטטוס'};
  const chosen=()=>items.filter(i=>i.expanded).flatMap(i=>i.changes.filter(d=>d.checked).map(d=>d.value));
- let page=0;
+ let page=previous?.page||0;
+ chosen.snapshot=()=>({page,query:search.value,items:new Map(items.map(i=>[i.c.id,{
+   expanded:i.expanded,changes:new Map(i.changes.map(d=>[d.value.kind,{checked:d.checked}]))
+ }]))});
  review.innerHTML='<p class="morning-info">סמנו שם כדי לראות את הפרטים ולבחור מה לשמור. רק השינויים שתאשרו יישמרו.</p>'+
    '<label class="field">חיפוש לפי שם<input type="search" autocomplete="off" id="morning-search"></label>'+
    '<p id="morning-count" aria-live="polite"></p><div id="morning-list"></div>'+
    (items.some(i=>i.changes.length)?'<button type="button" id="morning-next" disabled>סקירה לפני שמירה</button>':'<p>אין שינויים להחלה.</p>');
  const search=review.querySelector('#morning-search'),list=review.querySelector('#morning-list');
+ if(previous)search.value=previous.query;
  function count(){
    const n=chosen().length,next=review.querySelector('#morning-next');
    review.querySelector('#morning-count').textContent='סומנו '+items.filter(i=>i.expanded).length+' מתוך '+items.length+' · '+n+' שינויים';
@@ -58,6 +69,7 @@ export function sandboxPicker({review,clients,state,esc,signal,changed}){
    if(person!==undefined){items[person].expanded=e.target.checked;draw();}
    if(delta){const [i,k]=delta.split('-');items[i].changes[k].checked=e.target.checked;count();}
    changed();
+   if(person!==undefined&&items[person].expanded)opened?.(items[person].c);
  });
  draw();return chosen;
 }

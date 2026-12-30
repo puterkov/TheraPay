@@ -223,3 +223,30 @@ test('production import requires consent for each changed field, preserves a lan
  assert.equal(f.requests.filter(r=>r.options.method==='put').length,1);
  assert.equal(f.sheets.Patients.rows.length,2);
 });
+
+for(const env of ['sandbox','production'])test(env+' private card lookup checks clinic, client and password, returns only the mobile and never writes',()=>{
+ const f=fixture(env==='production'?'contacts-live':'contacts');
+ f.init.environment=env;
+ assert.equal(f.call('initializeClinic',f.init).phoneLookup,1);
+ const auth={accessToken:f.init.password},lookup=(ids,token=auth)=>f.call('getMorningPhones',{...token,ids});
+ assert.equal(f.call('getAllData',auth).phoneLookup,1);
+ assert.equal(f.call('morningSyncVersion',auth).phoneLookup,1);
+ const before=f.requests.length;
+ assert.equal(lookup(['M1'],{}).code,'AUTH');
+ for(const ids of [[],['M1','M1'],['../M1'],['1','2','3','4','5','6']])assert.equal(lookup(ids).success,false);
+ assert.equal(f.requests.length,before);
+ Object.assign(f.client,{mobile:'\u200e+972 058‑123–4567\u200f',phone:'021234567',emails:['private@example.org']});
+ assert.deepEqual(lookup(['M1']).phones,[{id:'M1',mobile:'0581234567'}]);
+ f.client.active=false;assert.equal(lookup(['M1']).code,'CONFLICT');
+ f.client.active=true;f.client.id='not-M1';assert.equal(lookup(['M1']).code,'CONFLICT');
+ f.client.id='M1';
+ assert.equal(f.writes.length,0);
+ const plan=sandboxPlan_([],[f.client],350);
+ assert.equal(f.call('applyMorningSync',{...auth,changes:plan}).applied,1);
+ assert.equal(f.call('importMorningClients',{...auth,clients:[{morningId:'M1',phone:'0581234567',rate:350,email:''}]}).success,true);
+ assert.equal(f.sheets.Patients.rows.length,2);
+ assert.equal(f.sheets.Patients.rows[1][2],'0581234567');
+ assert.ok(f.requests.every(r=>r.options.method!=='put'));
+ f.props.MORNING_ENV=env==='production'?'sandbox':'production';
+ assert.equal(lookup(['M1']).success,false);
+});

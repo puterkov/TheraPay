@@ -119,7 +119,7 @@ export async function activateSync(endpoint,active,report,live=false,morning=fal
   const patch=morning?async(files,resources)=>{
     passwordPolicyFiles(files,resources);
     const copy=clean(files),bootstrap=copy.find(f=>f.name==='OnboardingBootstrap');
-    const {contactCore,contactBootstrap}=await import('../onboarding/contact-policy.js?v=contacts2');
+    const {contactCore,contactBootstrap}=await import('../onboarding/contact-policy.js?v=phones1');
     const core=copy.find(f=>f.name==='Code');
     const environment=live?'production':'sandbox';
     bootstrap.source=contactBootstrap(bootstrap.source,environment);
@@ -135,7 +135,7 @@ export async function activateSync(endpoint,active,report,live=false,morning=fal
   report(morning?'מפעיל סנכרון מטופלים מ־Morning…':live?'מפעיל תיאום פגישות בקליניקה…':'מפעיל סנכרון בקליניקת הבדיקה…');
   if(original!==canonical(updated))await request(base+'/content',{method:'PUT',body:{files:updated}});
   if(await head()!==canonical(updated))throw changed();
-  const next=await request(base+'/versions',{method:'POST',body:{description:morning?(live?'TheraPay Morning contacts v3':'TheraPay sandbox Morning sync v2'):live?'TheraPay private scheduling v1':'TheraPay sandbox visit preferences v2'}});
+  const next=await request(base+'/versions',{method:'POST',body:{description:morning?(live?'TheraPay Morning contacts v4':'TheraPay sandbox Morning sync v3'):live?'TheraPay private scheduling v1':'TheraPay sandbox visit preferences v2'}});
   if(!Number.isInteger(next.versionNumber)||canonical((await request(base+'/content?versionNumber='+next.versionNumber)).files)!==canonical(updated))throw changed();
   if((await current()).versionNumber!==version)throw changed();
   await request(path,{method:'PUT',body:{deploymentConfig:{scriptId:marker.therapayScriptId,versionNumber:next.versionNumber,manifestFileName:config.manifestFileName||'appsscript',description:config.description||'TheraPay onboarding pilot'}}});
