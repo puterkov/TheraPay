@@ -96,7 +96,7 @@ async function mountVisitSession(endpoint){
     const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
     if(!active()||live&&isTrial)return;
     const mountMorning=async()=>{
-      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=sb1');
+      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=live1');
       if(!active())return;
       mountMorningSync({$,esc,active,endpoint,state,signal:session.signal,
         request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},
@@ -113,13 +113,14 @@ async function mountVisitSession(endpoint){
     if(live&&state.clinicSettings?.liveVisits!==1){
       const {offerActivation}=await import('./visits/activation.js?v=live1');
       if(active())offerActivation({$,active,endpoint,signal:session.signal,openSettings:()=>openDialog('settings'),check:()=>api('visitVersion'),reload:()=>load()});
+      if(active())await mountMorning();
       return;
     }
     $('visit-sandbox').hidden=live;
     const {initVisits}=await import('./visits/clinic.js?v=live1');
     if(!active())return;
     await initVisits({$,esc,state,view,today,active,live,tag,signal:session.signal,endpoint,request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
-    if(!live&&active()&&$('settings-form').querySelector){
+    if(active()){
       try{await mountMorning();}catch{if(active())notice('טעינת הסנכרון מ־Morning נכשלה. נסו לרענן את העמוד.',true);}
     }
   }catch{

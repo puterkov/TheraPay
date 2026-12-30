@@ -1,4 +1,4 @@
-// Shared by the sandbox review screen and the clinic's authenticated Apps Script.
+// Shared by the review screen and the clinic's authenticated Apps Script.
 // Only explicit booleans count as Morning status. Missing records are never deltas.
 export function morningPlan_(patients,clients,defaultRate){
   const text=v=>String(v??'').trim();
@@ -49,18 +49,18 @@ export function morningPlan_(patients,clients,defaultRate){
   return result;
 }
 
-function morningSandboxSync_(req,props){
-  if(props.getProperty('MORNING_ENV')!=='sandbox'||props.getProperty('PILOT_INITIALIZED')!=='true'||
+function morningApply_(req,props,expectedEnvironment){
+  if(!['sandbox','production'].includes(expectedEnvironment)||props.getProperty('MORNING_ENV')!==expectedEnvironment||props.getProperty('PILOT_INITIALIZED')!=='true'||
     props.getProperty('SPREADSHEET_ID')!==PILOT_BOOTSTRAP.spreadsheetId||spreadsheet_().getId()!==PILOT_BOOTSTRAP.spreadsheetId)
-    fail_('הסנכרון זמין בקליניקת בדיקה בלבד.');
-  if(req.action==='morningSyncVersion')return {success:true,morningSync:1};
+    fail_('החיבור אינו תואם לקליניקה הפעילה.');
+  if(req.action==='morningSyncVersion')return {success:true,morningSync:1,environment:expectedEnvironment};
   const requested=req.changes;
   if(!Array.isArray(requested)||!requested.length||requested.length>20)fail_('יש לאשר עד 20 שינויים בכל פעולה.');
   const ids=[...new Set(requested.map(c=>c.id))];
   if(!ids.every(id=>typeof id==='string'&&/^[\w-]+$/.test(id)))fail_('מזהה Morning אינו תקין.');
-  const token=morningToken_('sandbox');
+  const token=morningToken_(expectedEnvironment);
   const clients=ids.map(id=>{
-    const c=morningRead_('sandbox',token,'/clients/'+encodeURIComponent(id));
+    const c=morningRead_(expectedEnvironment,token,'/clients/'+encodeURIComponent(id));
     if(!c||c.id!==id)fail_('הלקוח השתנה. יש לבדוק שוב.');
     return c;
   });
@@ -90,19 +90,24 @@ function morningSandboxSync_(req,props){
 }
 
 const entry="if(req.action==='getMorningClientsPage')result=pilotClientsPage_(req);";
-const route="if(req.action==='morningSyncVersion'||req.action==='applyMorningSync')result=morningSandboxSync_(req,props);";
 const actions="'getMorningClientsPage','importMorningClients'";
 const inject="'morningSyncVersion','applyMorningSync',"+actions;
-const guard="if(environment_()==='sandbox'&&remote.active!==true)fail_('הלקוח כבר אינו פעיל ב־Morning. יש לרענן את הרשימה.');";
-const marker='// TheraPay sandbox Morning sync 1';
-export function sandboxBootstrap(source){
+export const sandboxBootstrap=source=>syncBootstrap(source,'sandbox');
+export const productionBootstrap=source=>syncBootstrap(source,'production');
+
+function syncBootstrap(source,environment){
+  const route="if(req.action==='morningSyncVersion'||req.action==='applyMorningSync')result=morningApply_(req,props,'"+environment+"');";
+  const guard="if(environment_()!=='"+environment+"'||remote.active!==true)fail_('הלקוח אינו פעיל בחשבון Morning שנבחר. יש לרענן את הרשימה.');";
+  const marker='// TheraPay '+environment+' Morning sync 2';
   const code=source.replace(/\r\n/g,'\n').trimEnd();
-  const suffix=marker+'\n'+morningPlan_.toString()+'\n'+morningSandboxSync_.toString();
+  const suffix=marker+'\n'+morningPlan_.toString()+'\n'+morningApply_.toString();
   if(code.endsWith(suffix)&&code.includes(route)&&code.includes(inject)&&code.includes(guard))return code;
   const before=code.split(entry)[0];
   const contact='var phone=pilotPhone_(selected.phone)';
-  if(code.includes(marker)||code.includes('function morningPlan_(')||code.includes('function morningSandboxSync_(')||
+  if(code.includes(marker)||code.includes('function morningPlan_(')||code.includes('function morningSandboxSync_(')||code.includes('function morningApply_(')||
      ![entry,actions,contact].every(x=>code.split(x).length===2)||!before.includes('req.accessToken!==secret')||!before.includes('lock.tryLock('))
     throw Error('גרסת הקליניקה אינה מתאימה לעדכון אוטומטי. לא בוצע שינוי.');
-  return code.replace(actions,inject).replace(entry,route+'\n      '+entry).replace(contact,guard+'\n    '+contact)+'\n'+suffix;
+  const patched=code.replace(actions,inject).replace(entry,route+'\n      '+entry).replace(contact,guard+'\n    '+contact)+'\n'+suffix;
+  // A resumed setup may retry a batch already saved. Retain any custom rate.
+  return patched.replace("if(matches.length){id=text_(val_(current,matches[0],'id'));writeRow_", "if(matches.length){id=text_(val_(current,matches[0],'id'));delete values.rate;writeRow_");
 }

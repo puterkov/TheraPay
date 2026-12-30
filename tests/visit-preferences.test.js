@@ -97,8 +97,8 @@ test('settings form saves edited hours and messages without calling Google or se
  assert.equal(saved.hours,7);assert.equal(saved.templates[3],inputs.text3.value);
  assert.deepEqual(JSON.parse(cache),saved);
 });
-for(const mode of ['sandbox','production','morning'])test('owner activation verifies published files and preserves unpublished edits for '+mode,async t=>{
- const live=mode==='production';
+for(const mode of ['sandbox','production','morning','morning-live'])test('owner activation verifies published files and preserves unpublished edits for '+mode,async t=>{
+ const live=mode==='production'||mode==='morning-live';
  const inject=(k,value)=>{const old=Object.getOwnPropertyDescriptor(globalThis,k);Object.defineProperty(globalThis,k,{configurable:true,value});t.after(()=>{if(old)Object.defineProperty(globalThis,k,old);else delete globalThis[k];});};
  const tag=readFileSync('app.js','utf8').match(/tag==='([a-f0-9]{64})'/)[1];
  inject('crypto',{subtle:{digest:async()=>Buffer.from(live?'0'.repeat(64):tag,'hex')}});
@@ -126,16 +126,16 @@ for(const mode of ['sandbox','production','morning'])test('owner activation veri
    }else assert.fail('unexpected request');
    return {ok:true,json:async()=>structuredClone(data)};
  });
- const run=()=>activateSync(endpoint,()=>true,()=>{},live,mode==='morning');
+ const run=()=>activateSync(endpoint,()=>true,()=>{},live,mode.startsWith('morning'));
  await assert.rejects(run,/שינויים נוספים/);
  assert.deepEqual(writes,[]);
  head=original;await run();await run();
  assert.deepEqual(writes,['content','versions','only-test']);
  assert.equal(version,2);
- if(mode==='morning'){
-   const {sandboxBootstrap}=await import('../onboarding/morning-sync.js');
+ if(mode.startsWith('morning')){
+   const {sandboxBootstrap,productionBootstrap}=await import('../onboarding/morning-sync.js');
    const expected=structuredClone(original);
-   expected[1].source=sandboxBootstrap(expected[1].source);
+   expected[1].source=(live?productionBootstrap:sandboxBootstrap)(expected[1].source);
    assert.deepEqual(versions[2],expected);return;
  }
  assert.deepEqual(versions[2],live?(await import('../visits/production.js')).liveFiles(original,resources):preferenceFiles(original,resources));

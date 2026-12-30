@@ -92,7 +92,8 @@ export async function upgradePreferenceFiles(files,resources){
 export async function activateSync(endpoint,active,report,live=false,morning=false){
   const token=await authorize();
   const tag=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint))),x=>x.toString(16).padStart(2,'0')).join('');
-  if(!active()||morning&&live||!morning&&live===(tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881')||!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint))throw Error('יש להתחבר לקליניקה המתאימה.');
+  const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
+  if(!active()||(live&&isTrial)||(!live&&!morning&&!isTrial)||!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint))throw Error('יש להתחבר לקליניקה המתאימה.');
   report('מאמת את גיליון הקליניקה…');
   const request=(path,options)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return googleRequest(token,path,options);};
   const account=await request('https://www.googleapis.com/oauth2/v3/userinfo');
@@ -118,8 +119,8 @@ export async function activateSync(endpoint,active,report,live=false,morning=fal
   const patch=morning?async(files,resources)=>{
     passwordPolicyFiles(files,resources);
     const copy=clean(files),bootstrap=copy.find(f=>f.name==='OnboardingBootstrap');
-    const {sandboxBootstrap}=await import('../onboarding/morning-sync.js?v=sb1');
-    bootstrap.source=sandboxBootstrap(bootstrap.source);
+    const {sandboxBootstrap,productionBootstrap}=await import('../onboarding/morning-sync.js?v=live1');
+    bootstrap.source=live?productionBootstrap(bootstrap.source):sandboxBootstrap(bootstrap.source);
     return copy;
   }:live?(await import('./production.js?v=live1')).liveFiles:upgradePreferenceFiles;
   const updated=await patch(published.files,{spreadsheetId:file.id,ownerEmail:account.email});
@@ -128,10 +129,10 @@ export async function activateSync(endpoint,active,report,live=false,morning=fal
   const head=async()=>canonical((await request(base+'/content')).files);
   const original=await head();
   if(original!==canonical(published.files)&&original!==canonical(updated))throw changed();
-  report(live?'מפעיל תיאום פגישות בקליניקה…':'מפעיל סנכרון בקליניקת הבדיקה…');
+  report(morning?'מפעיל סנכרון מטופלים מ־Morning…':live?'מפעיל תיאום פגישות בקליניקה…':'מפעיל סנכרון בקליניקת הבדיקה…');
   if(original!==canonical(updated))await request(base+'/content',{method:'PUT',body:{files:updated}});
   if(await head()!==canonical(updated))throw changed();
-  const next=await request(base+'/versions',{method:'POST',body:{description:morning?'TheraPay sandbox Morning sync v1':live?'TheraPay private scheduling v1':'TheraPay sandbox visit preferences v2'}});
+  const next=await request(base+'/versions',{method:'POST',body:{description:morning?(live?'TheraPay Morning sync v2':'TheraPay sandbox Morning sync v2'):live?'TheraPay private scheduling v1':'TheraPay sandbox visit preferences v2'}});
   if(!Number.isInteger(next.versionNumber)||canonical((await request(base+'/content?versionNumber='+next.versionNumber)).files)!==canonical(updated))throw changed();
   if((await current()).versionNumber!==version)throw changed();
   await request(path,{method:'PUT',body:{deploymentConfig:{scriptId:marker.therapayScriptId,versionNumber:next.versionNumber,manifestFileName:config.manifestFileName||'appsscript',description:config.description||'TheraPay onboarding pilot'}}});

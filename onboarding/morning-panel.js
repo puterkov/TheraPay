@@ -1,12 +1,13 @@
-import {morningPlan_} from './morning-sync.js?v=sb1';
+import {morningPlan_} from './morning-sync.js?v=live1';
 import {loadClientPages} from './client-loader.js';
 import {settingsCard} from '../visits/settings.js?v=live1';
 
 const labels={add:'מטופל חדש',status:'שינוי סטטוס',phone:'עדכון טלפון',email:'עדכון מייל'};
 export function mountMorningSync({$,esc,active,signal,state,request,endpoint,reload,preview=false}){
-  if(!active()||state.environment!=='sandbox')return;
+  const live=state.environment==='production';
+  if(!active()||(!live&&state.environment!=='sandbox')||(live&&preview))return;
   const root=$('visit-preferences');
-  const css=document.createElement('link');css.rel='stylesheet';css.href='./onboarding/morning.css?v=sb1';document.head.append(css);
+  const css=document.createElement('link');css.rel='stylesheet';css.href='./onboarding/morning.css?v=live1';document.head.append(css);
   const card=settingsCard('morning','סנכרון מטופלים מ־Morning','בדיקת שינויים לפני שמירה בקליניקה','clinic')+
     '<p class="morning-info">נבדוק לקוחות פעילים חדשים, שינויים בסטטוס ופרטי קשר. רק השינויים שתאשרו יישמרו ב־TheraPay. תעריפים אישיים, פגישות וחובות נשארים כפי שהם.</p>'+
     '<button type="button" id="morning-check" class="secondary">בדיקת שינויים</button>'+
@@ -14,11 +15,11 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
     '<div id="morning-confirm" hidden><p class="morning-info" id="morning-confirm-text"></p>'+
     '<button type="button" id="morning-apply">אישור ושמירה ב־TheraPay</button> <button type="button" id="morning-cancel" class="quiet">חזרה לבחירה</button></div>'+
     '<details id="morning-upgrade" hidden><summary>הפעלת שמירה בקליניקה קיימת</summary>'+
-    '<p class="morning-info">צריך לאשר פעם אחת בחשבון Google של בעל הקליניקה. האישור מעדכן את הסקריפט של קליניקת הבדיקה. לאחר העדכון לחצו על אישור ושמירה כדי להחיל את השינויים שבחרתם.</p>'+
+    '<p class="morning-info">צריך לאשר פעם אחת בחשבון Google של בעל הקליניקה. האישור מעדכן את הסקריפט הפרטי של הקליניקה. לאחר העדכון לחצו על אישור ושמירה כדי להחיל את השינויים שבחרתם.</p>'+
     '<button type="button" class="secondary" id="morning-enable" disabled>אישור עדכון דרך Google</button></details>'+
     '<p id="morning-result" role="status" aria-live="polite"></p></details>';
   const anchor=$('visit-sheet');
-  if(anchor)anchor.insertAdjacentHTML('beforebegin',card);else root.insertAdjacentHTML('beforeend',card);
+  if(anchor)anchor.insertAdjacentHTML('beforebegin',card);else root.insertAdjacentHTML('afterbegin',card);
   root.hidden=false;
   const panel=$('visit-morning'),review=$('morning-review'),confirm=$('morning-confirm'),upgrade=$('morning-upgrade');
   const result=$('morning-result'),enable=$('morning-enable'),check=$('morning-check');
@@ -48,7 +49,11 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
         '<button type="button" id="morning-next" disabled>סקירה לפני שמירה (0)</button>':'<p>אין שינויים להחלה.</p>');
   }
   async function version(){
-    try{return (await request('morningSyncVersion')).morningSync===1;}
+    try{
+      const version=await request('morningSyncVersion');
+      if(version.environment!==state.environment&&(live||version.environment))throw Error('סביבת הסנכרון אינה תואמת לקליניקה.');
+      return version.morningSync===1;
+    }
     catch(err){if(err.code==='AUTH'||!active())throw err;if(err.code==='VALIDATION'&&err.message.includes('לא מוכרת'))return false;throw err;}
   }
   listen(check,'click',async()=>{
@@ -81,7 +86,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
       if(ready){confirmSelection();return;}
       upgrade.hidden=false;upgrade.open=true;report('נדרש עדכון חד־פעמי כדי לשמור את הבחירה.');
       upgrade.scrollIntoView({block:'nearest'});
-      const module=await import('../visits/sync.js?v=morning1');
+      const module=await import('../visits/sync.js?v=morninglive1');
       await module.loadGoogle();
       if(active()){activate=module.activateSync;enable.disabled=false;}
     }catch(err){report(err.message,true);}
@@ -91,7 +96,7 @@ export function mountMorningSync({$,esc,active,signal,state,request,endpoint,rel
     if(!active()||busy||!activate||installing||preview)return;
     lock(true);installing=true;report('ממתין לאישור Google…');
     try{
-      await activate(endpoint,active,report,false,true);
+      await activate(endpoint,active,report,live,true);
       for(let i=0;i<6&&active();i++){
         await new Promise(resolve=>setTimeout(resolve,2500));
         if(!active())return;

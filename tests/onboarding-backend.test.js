@@ -1,4 +1,4 @@
-import {sandboxBootstrap,morningPlan_} from '../onboarding/morning-sync.js';
+import {sandboxBootstrap,productionBootstrap,morningPlan_} from '../onboarding/morning-sync.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -79,7 +79,7 @@ function fixture(sync=false){
  Utilities:{formatDate:d=>d.toISOString().slice(0,10)},
  UrlFetchApp:{fetch:(url,options={})=>{requests.push({url,options});if(url.includes('/oauth/token'))return response(rejectToken?401:200,rejectToken?{}:{access_token:'short-lived-morning-token'});if(url.endsWith('/clients/search'))return response(200,{pages:2,total:101,items:[client]});if(url.endsWith('/clients/M1')){if(options.method==='put'){Object.assign(client,JSON.parse(options.payload));return response(200,client);}return response(200,client);}if(url.includes('/REGISTRY/'))return response(200,{success:true});throw new Error('Unexpected URL');}}
  };
- vm.createContext(context);vm.runInContext(core.replace('function doPost(e)','function clinicDoPost(e)')+'\n'+(sync?sandboxBootstrap(bootstrap):bootstrap),context);
+ vm.createContext(context);vm.runInContext(core.replace('function doPost(e)','function clinicDoPost(e)')+'\n'+(sync==='production'?productionBootstrap(bootstrap):sync?sandboxBootstrap(bootstrap):bootstrap),context);
  const call=(action,values={})=>JSON.parse(context.doPost({postData:{contents:JSON.stringify({action,...values})}}).body);
  const init={bootstrapToken:'private-bootstrap',password:'User123!',clinicName:'Clinic',defaultRate:350,morningKey:'private-key',morningSecret:'private-secret',environment:'sandbox',registrationReceipt:'minimal-receipt'};
  return {props,sheets,writes,requests,context,init,call,get client(){return client;},set rejectToken(v){rejectToken=v;}};
@@ -111,8 +111,8 @@ test('bootstrap rejects weak passwords before Morning requests and accepts eight
  const f=fixture();assert.equal(f.call('initializeClinic',f.init).success,true);
  assert.equal(f.call('getAllData',{accessToken:f.init.password}).success,true);
 });
-test('private sandbox applies reviewed deltas only, preserves rates and refuses a stale snapshot',()=>{
- const f=fixture(true);const auth={accessToken:f.init.password};assert.equal(f.call('initializeClinic',f.init).success,true);
+for(const env of ['sandbox','production'])test(env+' applies reviewed deltas only, preserves rates and refuses a stale snapshot',()=>{
+ const f=fixture(env);f.init.environment=env;const auth={accessToken:f.init.password};assert.equal(f.call('initializeClinic',f.init).success,true);
  assert.equal(f.call('morningSyncVersion',auth).morningSync,1);
  assert.equal(f.call('applyMorningSync').code,'AUTH');
  const c=f.client;Object.assign(c,{mobile:'0501111111',emails:['n@example.org']});
@@ -132,7 +132,10 @@ test('private sandbox applies reviewed deltas only, preserves rates and refuses 
  assert.equal(row[3],440);assert.equal(f.sheets.Patients.rows.length,2);
  assert.ok(f.writes.every(sheet=>sheet==='Patients'));assert.ok(f.requests.every(r=>r.options.method!=='put'));
  assert.deepEqual(plan(),[]);
- f.props.MORNING_ENV='production';assert.equal(apply(first).success,false);assert.equal(f.call('morningSyncVersion',auth).success,false);
+ assert.equal(f.call('morningSyncVersion',auth).environment,env);
+ const reads=f.requests.filter(r=>r.url.includes('/api/v1/clients/'));
+ assert.ok(reads.length&&reads.every(r=>r.url.startsWith(env==='production'?'https://api.greeninvoice.co.il/':'https://sandbox.d.greeninvoice.co.il/')));
+ f.props.MORNING_ENV=env==='production'?'sandbox':'production';assert.equal(apply(first).success,false);assert.equal(f.call('morningSyncVersion',auth).success,false);
 });
 test('Morning sandbox ignores missing and unknown clients, conflicts and invalid details',()=>{
  const p={id:'pat',name:'אור',phone:'0501111111',email:'a@b.co',rate:450,status:'פעיל',morningId:'A'};
@@ -147,4 +150,14 @@ test('Morning sandbox ignores missing and unknown clients, conflicts and invalid
  const patched=sandboxBootstrap(bootstrap);assert.equal(sandboxBootstrap(patched),patched);
  assert.throws(()=>sandboxBootstrap(bootstrap.replace('req.accessToken!==secret','false')));
  assert.ok(!bootstrap.includes('applyMorningSync'));
+});
+test('production import checks current active status before contact edits and keeps personal rates on retry',()=>{
+ const f=fixture('production');f.init.environment='production';assert.equal(f.call('initializeClinic',f.init).success,true);
+ const client={morningId:'M1',rate:370,phone:'0541234567',email:'patient@example.com'};
+ const run=()=>f.call('importMorningClients',{accessToken:f.init.password,clients:[client],allowContactUpdates:true});
+ for(const active of [undefined,false]){f.client.active=active;assert.equal(run().success,false);}
+ assert.equal(f.writes.length,0);assert.ok(f.requests.every(r=>r.options.method!=='put'));
+ f.client.active=true;assert.equal(run().success,true);
+ const row=f.sheets.Patients.rows[1];row[3]=440;
+ assert.equal(run().success,true);assert.equal(row[3],440);assert.equal(f.sheets.Patients.rows.length,2);
 });

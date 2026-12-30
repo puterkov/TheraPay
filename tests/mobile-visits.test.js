@@ -7,7 +7,8 @@ import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js'
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
   .replace("await import('./visits/clinic.js?v=live1')","await loadVisits()")
-  .replace("await import('./visits/activation.js?v=live1')","await loadActivation()");
+  .replace("await import('./visits/activation.js?v=live1')","await loadActivation()")
+  .replace("await import('./onboarding/morning-panel.js?v=live1')","await loadMorning()");
 const approved=source.match(/tag==='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint=env==='production'?'https://script.google.com/macros/s/LIVE/exec':'sandbox';
@@ -16,7 +17,7 @@ function fixture(env='sandbox',matches=true){
   const ctx={state,view:v=>state.view=v,esc:String,today:()=>'',demo:false,AbortController,TextEncoder,
     apiUrl:()=>endpoint,$:k=>el[k]??={},notice:()=>assert.fail('unexpected notice'),
     crypto:{subtle:{digest:async()=>Buffer.from(matches?approved:'0'.repeat(64),'hex')}},
-    loadActivation:async()=>({offerActivation:()=>el.setup=true}),loadVisits:async()=>{calls++;return {initVisits:async opts=>{opened=opts;}}}};
+    loadMorning:async()=>({mountMorningSync:opts=>{el.sync=opts;}}),loadActivation:async()=>({offerActivation:()=>el.setup=true}),loadVisits:async()=>{calls++;return {initVisits:async opts=>{opened=opts;}}}};
   vm.createContext(ctx);
   vm.runInContext(session,ctx);
   return {ctx,el,load:()=>ctx.mountVisitSession(start),calls:()=>calls,opened:()=>opened,change:()=>endpoint='elsewhere'};
@@ -37,8 +38,8 @@ test('all authenticated production clinics use private scheduling or owner activ
   const fresh=fixture('production',false);
   fresh.ctx.state.clinicSettings={liveVisits:1};
   await fresh.load();assert.equal(fresh.calls(),1);assert.equal(fresh.opened().live,true);
-  fresh.change();assert.equal(fresh.opened().active(),false);
-  const old=fixture('production',false);await old.load();assert.equal(old.calls(),0);assert.equal(old.el.setup,true);
+  assert.equal(fresh.el.sync.state.environment,'production');fresh.change();assert.equal(fresh.opened().active(),false);
+  const old=fixture('production',false);await old.load();assert.equal(old.calls(),0);assert.equal(old.el.setup,true);assert.equal(old.el.sync.state.environment,'production');
   const wrong=fixture('production',true);wrong.ctx.state.clinicSettings={liveVisits:1};
   await wrong.load();assert.equal(wrong.calls(),0);assert.equal(wrong.el.setup,undefined);
 });
