@@ -119,8 +119,13 @@ export async function activateSync(endpoint,active,report,live=false,morning=fal
   const patch=morning?async(files,resources)=>{
     passwordPolicyFiles(files,resources);
     const copy=clean(files),bootstrap=copy.find(f=>f.name==='OnboardingBootstrap');
-    const {sandboxBootstrap,productionBootstrap}=await import('../onboarding/morning-sync.js?v=live1');
-    bootstrap.source=live?productionBootstrap(bootstrap.source):sandboxBootstrap(bootstrap.source);
+    if(live)bootstrap.source=(await import('../onboarding/morning-sync.js?v=live1')).productionBootstrap(bootstrap.source);
+    else{
+      const {contactCore,contactBootstrap}=await import('../onboarding/contact-policy.js?v=contact1');
+      const core=copy.find(f=>f.name==='Code');
+      bootstrap.source=contactBootstrap(bootstrap.source);
+      core.source=contactCore(core.source);
+    }
     return copy;
   }:live?(await import('./production.js?v=live1')).liveFiles:upgradePreferenceFiles;
   const updated=await patch(published.files,{spreadsheetId:file.id,ownerEmail:account.email});

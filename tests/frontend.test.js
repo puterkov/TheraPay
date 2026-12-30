@@ -15,17 +15,17 @@ function fixture({hash='',savedBackend='',savedToken='',skipConnectionCredential
     querySelector(selector){if(selector==='[role=status]')return null;if(selector==='[type=submit]')return this.submitButton??=new Element();return new Element();}
   }
   const elements=Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
-  for(const id of ['appointment-form','pay-form','settings-form','patient-form','task-form'])for(const key of ['patientId','paymentDate','paymentMethod','amount','url','accessToken','signature','rememberAccess','date','name','phone','rate','status','text','dueDate','remindDays'])elements[id].elements[key]=new Element();
+  for(const id of ['appointment-form','pay-form','settings-form','patient-form','task-form'])for(const key of ['patientId','paymentDate','paymentMethod','amount','url','accessToken','signature','rememberAccess','date','name','phone','email','rate','status','text','dueDate','remindDays'])elements[id].elements[key]=new Element();
   const storage=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};};
   const sessionStorage=storage();const localStorage=storage();const queue=[];const calls=[];
   if(savedBackend)localStorage.setItem('APPS_SCRIPT_URL',savedBackend);
   if(savedToken){localStorage.setItem('THERAPAY_ACCESS_TOKEN',savedToken);sessionStorage.setItem('THERAPAY_ACCESS_TOKEN',savedToken);sessionStorage.setItem('THERAPAY_ATTEMPT','{"id":"old-clinic"}');}
-  const context={...domain,console,URL,URLSearchParams,AbortController,Intl,Date,crypto,setTimeout,clearTimeout,sessionStorage,localStorage,location:{search:'',hash},window:{scrollTo(){}},FormData:class{constructor(form){this.form=form;}*[Symbol.iterator](){const keys=this.form===elements['patient-form']?['name','phone','rate','status','text','dueDate','remindDays']:['patientId','date','amount'];for(const key of keys)yield [key,this.form.elements[key].value];}},
+  const context={...domain,console,URL,URLSearchParams,AbortController,Intl,Date,crypto,setTimeout,clearTimeout,sessionStorage,localStorage,location:{search:'',hash},window:{scrollTo(){}},FormData:class{constructor(form){this.form=form;}*[Symbol.iterator](){const keys=this.form===elements['patient-form']?['name','phone','email','rate','status','text','dueDate','remindDays']:['patientId','date','amount'];for(const key of keys)yield [key,this.form.elements[key].value];}},
     document:{getElementById:id=>{if(!elements[id])throw Error('Missing element '+id);return elements[id];},addEventListener(){},querySelectorAll:selector=>selector==='dialog'?['patient','appointment','message','pay','appointment-details'].map(id=>elements[id]):selector==='.view'?['dashboard','patients','appointments','collection','documents','settings','tasks'].map(id=>Object.assign(elements[id],{id})):[],createTextNode:text=>({textContent:text}),createElement:()=>new Element()},
     fetch:async(url,options)=>{calls.push(JSON.parse(options.body));const result=await queue.shift();if(result instanceof Error)throw result;if(!result)throw Error('Unexpected request');return {ok:true,json:async()=>result};}
   };
   vm.createContext(context);vm.runInContext(source,context);if(!skipConnectionCredentials){sessionStorage.setItem('THERAPAY_ACCESS_TOKEN','fixture-access');localStorage.setItem('APPS_SCRIPT_URL','https://script.google.com/macros/s/TEST_BACKEND/exec');}
-  const data={success:true,apiVersion:2,environment:'sandbox',morningConfigured:true,supportsEmailDelivery:true,supportsOptionalEmailDelivery:true,supportsEditing:true,patients:[{id:'p1',name:'בדיקה',phone:'0541234567',rate:350,status:'פעיל'}],appointments:[{id:'a1',patientId:'p1',clientName:'בדיקה',date:'2020-01-01',amount:350,isPaid:false},{id:'a2',patientId:'p1',clientName:'בדיקה',date:'2020-01-02',amount:350,isPaid:false}]};
+  const data={success:true,apiVersion:2,environment:'sandbox',contactPolicy:1,morningConfigured:true,supportsEmailDelivery:true,supportsOptionalEmailDelivery:true,supportsEditing:true,patients:[{id:'p1',name:'בדיקה',phone:'0541234567',rate:350,status:'פעיל'}],appointments:[{id:'a1',patientId:'p1',clientName:'בדיקה',date:'2020-01-01',amount:350,isPaid:false},{id:'a2',patientId:'p1',clientName:'בדיקה',date:'2020-01-02',amount:350,isPaid:false}]};
   const run=code=>vm.runInContext(code,context);
   return {context,sessionStorage,localStorage,elements,queue,calls,data,run,async connect(){queue.push(structuredClone(data));await run('load()');}};
 }
@@ -231,4 +231,18 @@ test('invoice keeps a single spinner through refresh and announces success only 
   assert.equal(f.run('state.busy'),true);assert.equal(f.elements['pay-progress'].hidden,false);assert.equal(f.elements['pay-result'].textContent,'');assert.ok(!f.elements.notice.textContent.includes('הופק'));
   await form.listeners.submit({preventDefault(){},target:form});assert.equal(f.calls.filter(c=>c.action==='createMorningDoc').length,1);
   finishRefresh(data);await pending;assert.equal(f.elements['pay-progress'].hidden,true);assert.equal(f.elements.pay.open,false);assert.equal(f.run('state.view'),'collection');assert.match(f.elements.notice.textContent,/נשלח אל/);assert.equal(f.calls.filter(c=>c.action==='getTasks').length,0);
+});
+test('sandbox email-only and landline patients have manual reminders and no WhatsApp recipient',async()=>{
+ for(const phone of ['','021234567','0501234567']){
+  const f=fixture();Object.assign(f.data.patients[0],{phone,email:'person@example.org'});await f.connect();
+  f.run('editRecord("patient","p1")');
+  assert.equal(f.elements['patient-form'].elements.email.value,'person@example.org');
+  assert.equal(f.elements['patient-form'].elements.phone.required,false);
+  f.elements.whatsapp.listeners.click();
+  const manual=phone!=='0501234567';
+  assert.equal(f.elements['whatsapp-link'].hidden,manual);
+  assert.equal(f.elements['copy-reminder'].hidden,!manual);
+  if(manual)assert.ok(!f.elements['whatsapp-link'].href);
+  else assert.match(f.elements['whatsapp-link'].href,/wa\.me\/972501234567/);
+ }
 });

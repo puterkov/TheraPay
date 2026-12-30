@@ -135,7 +135,9 @@ for(const mode of ['sandbox','production','morning','morning-live'])test('owner 
  if(mode.startsWith('morning')){
    const {sandboxBootstrap,productionBootstrap}=await import('../onboarding/morning-sync.js');
    const expected=structuredClone(original);
-   expected[1].source=(live?productionBootstrap:sandboxBootstrap)(expected[1].source);
+   const {contactBootstrap,contactCore}=await import('../onboarding/contact-policy.js');
+   expected[1].source=(live?productionBootstrap:contactBootstrap)(expected[1].source);
+   if(!live)expected[0].source=contactCore(expected[0].source);
    assert.deepEqual(versions[2],expected);return;
  }
  assert.deepEqual(versions[2],live?(await import('../visits/production.js')).liveFiles(original,resources):preferenceFiles(original,resources));

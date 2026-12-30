@@ -8,10 +8,20 @@ export function validRate(n){return Number.isFinite(Number(n))&&Number(n)>0&&Mat
 export function validateProfile(p){const e={};if(!String(p.name||'').trim()||p.name.length>100)e.name='יש להזין שם עד 100 תווים';if(!validEmail(p.email))e.email='יש להזין כתובת מייל תקינה';return e;}
 export function validClinicPassword(value){return typeof value==='string'&&value.length>=8&&value.length<=256&&/[A-Z]/.test(value)&&/[0-9]/.test(value)&&/[^\p{L}\p{N}\s]/u.test(value);}
 export function validateClinic(c){const e={};if(!String(c.clinicName||'').trim()||c.clinicName.length>100)e.clinicName='יש להזין שם קליניקה';if(!validClinicPassword(c.password))e.password='לפחות 8 תווים, כולל מספר, אות גדולה באנגלית ותו מיוחד';if(c.password!==c.passwordConfirm)e.passwordConfirm='הסיסמאות אינן זהות';if(!validRate(c.defaultRate))e.defaultRate='יש להזין תעריף חיובי, עד שתי ספרות אחרי הנקודה';return e;}
+export function mobileOnly(value){
+ const s=String(value??'').trim();
+ if(!/^\+?[\d\s()-]+$/.test(s))return '';
+ const phone=normalizePhone(s);
+ return /^05\d{8}$/.test(phone)?phone:'';
+}
 export function mapMorningClient(c,rate){return {id:String(c.id||''),name:String(c.name||''),active:c.active!==false,selected:false,phone:normalizePhone(c.mobile||c.phone||''),email:(c.emails||[]).find(validEmail)||'',rate:Number(rate),originalPhone:normalizePhone(c.mobile||c.phone||''),originalEmails:Array.isArray(c.emails)?[...c.emails]:[],rateEdited:false};}
-export function validateSelection(clients){const errors={};const seen=new Set();for(const c of clients.filter(x=>x.selected)){const e=[];if(!/^[\w-]+$/.test(c.id)||seen.has(c.id))e.push('מזהה Morning חסר או כפול');seen.add(c.id);if(!String(c.name||'').trim())e.push('חסר שם');if(!validPhone(c.phone))e.push('נדרש טלפון תקין');if(!validEmail(c.email))e.push('נדרש מייל תקין');if(!validRate(c.rate))e.push('נדרש תעריף חיובי');if(e.length)errors[c.id]=e;}return errors;}
-export function contactChanges(clients){return clients.filter(c=>c.selected).filter(c=>normalizePhone(c.phone)!==c.originalPhone||!c.originalEmails.some(e=>String(e).trim().toLowerCase()===c.email.trim().toLowerCase()));}
-export function selectedPayload(clients){const errors=validateSelection(clients);if(Object.keys(errors).length)throw new Error('יש להשלים טלפון, מייל ותעריף בכל המטופלים שנבחרו');return clients.filter(c=>c.selected).map(c=>({morningId:c.id,phone:normalizePhone(c.phone),email:c.email.trim(),rate:Number(c.rate)}));}
+export function validateSelection(clients,flexible=false){const errors={};const seen=new Set();for(const c of clients.filter(x=>x.selected)){const e=[];if(!/^[\w-]+$/.test(c.id)||seen.has(c.id))e.push('מזהה Morning חסר או כפול');seen.add(c.id);if(!String(c.name||'').trim())e.push('חסר שם');if(flexible){
+ if(!c.phone.trim()&&!c.email.trim())e.push('יש להזין נייד או מייל');
+ if(c.phone.trim()&&!mobileOnly(c.phone))e.push('הזינו נייד תקין או השאירו את השדה ריק');
+ if(c.email.trim()&&(!validEmail(c.email)||/^[-+=@]/.test(c.email.trim())))e.push('הזינו מייל תקין או השאירו את השדה ריק');
+ }else if(!validPhone(c.phone))e.push('נדרש טלפון תקין');if(!flexible&&!validEmail(c.email))e.push('נדרש מייל תקין');if(!validRate(c.rate))e.push('נדרש תעריף חיובי');if(e.length)errors[c.id]=e;}return errors;}
+export function contactChanges(clients,flexible=false){return clients.filter(c=>c.selected).filter(c=>(!flexible||c.phone.trim())&&normalizePhone(c.phone)!==c.originalPhone||(!flexible||c.email.trim())&&!c.originalEmails.some(e=>String(e).trim().toLowerCase()===c.email.trim().toLowerCase()));}
+export function selectedPayload(clients,flexible=false){const errors=validateSelection(clients,flexible);if(Object.keys(errors).length)throw new Error(flexible?'יש להשלים נייד או מייל ותעריף לכל מטופל שנבחר':'יש להשלים טלפון, מייל ותעריף בכל המטופלים שנבחרו');return clients.filter(c=>c.selected).map(c=>({morningId:c.id,phone:normalizePhone(c.phone),email:c.email.trim(),rate:Number(c.rate)}));}
 export function formatTemplate(text,values){return String(text||'').replace(/\{(patientName|month|dates|amount|clinicName)\}/g,(_,key)=>String(values[key]??''));}
 // Deliberately excludes password, Morning keys, imported clients and Google tokens.
 export function resumableMetadata(state){return {ownerEmail:state.ownerEmail||'',spreadsheetId:state.spreadsheetId||'',scriptId:state.scriptId||'',deploymentId:state.deploymentId||'',backendUrl:state.backendUrl||''};}

@@ -96,7 +96,7 @@ async function mountVisitSession(endpoint){
     const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
     if(!active()||live&&isTrial)return;
     const mountMorning=async()=>{
-      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=live1');
+      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=contact1');
       if(!active())return;
       mountMorningSync({$,esc,active,endpoint,state,signal:session.signal,
         request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},
@@ -117,7 +117,7 @@ async function mountVisitSession(endpoint){
       return;
     }
     $('visit-sandbox').hidden=live;
-    const {initVisits}=await import('./visits/clinic.js?v=live1');
+    const {initVisits}=await import('./visits/clinic.js?v=contact1');
     if(!active())return;
     await initVisits({$,esc,state,view,today,active,live,tag,signal:session.signal,endpoint,request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
     if(active()){
@@ -148,6 +148,7 @@ async function load(options={}) {
     state.refreshFailed = false;
     $('settings-result').textContent='';
     state.environment = data.environment;
+    state.contactPolicy=data.contactPolicy;
     void mountVisitSession(endpoint);
     state.morningConfigured = data.morningConfigured;
     state.emailDelivery = data.supportsEmailDelivery===true;state.optionalEmailDelivery=data.supportsOptionalEmailDelivery===true;state.supportsEditing=data.supportsEditing===true;
@@ -209,10 +210,18 @@ function renderCollection() {
   $('appointment-groups').innerHTML=rows?appointmentTable(rows,true,'פגישות לתשלום עבור '+p.name):'<div class="empty">אין פגישות לתשלום למטופל הזה.</div>';
   updateSelection();
 }
+function sandboxMobile(phone){
+  const raw=String(phone||'').trim();
+  if(!/^\+?[\d ()-]+$/.test(raw))return '';
+  const digits=raw.replace(/\D/g,'').replace(/^(00972|972)/,'0').replace(/^5(\d{8})$/,'05$1');
+  return /^05\d{8}$/.test(digits)?digits:'';
+}
+function manualReminder(){return state.environment==='sandbox'&&!sandboxMobile(patient()?.phone);}
 function updateSelection() {
   const list = chosen();
   $('selection-count').textContent = patient()?`${patient().name} · ${list.length} פגישות נבחרו`:'יש לבחור מטופל';
   $('selection-total').textContent = money(total(list));
+  $('whatsapp').textContent=manualReminder()?'הכנת תזכורת':'תזכורת WhatsApp ↗';
   $('whatsapp').disabled = !list.length || state.busy || state.loading;
   $('payment').disabled = !list.length || state.busy || state.loading || !(demo || state.connected);
 }
@@ -278,6 +287,16 @@ function renderDocuments(){
   $('document-list').innerHTML=list.length?`<div class="session-table-wrap"><table class="session-table documents-table"><caption class="sr-only">מסמכים שהופקו · הסכום המלא בכל מסמך</caption><thead><tr><th scope="col">מסמך</th><th scope="col">מטופל</th><th scope="col">סכום</th><th scope="col">צפייה</th></tr></thead><tbody>${list.map(d=>`<tr><td>${esc(d.docNumber)}</td><td>${esc(d.clientName)}</td><td class="amount-cell">${esc(money(d.amount))}</td><td>${safeLink(d.pdfUrl)?`<a class="document-link" target="_blank" rel="noopener noreferrer" aria-label="פתיחת מסמך ${esc(d.docNumber)}" href="${esc(safeLink(d.pdfUrl))}">פתיחה ↗</a>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">אין מסמכים להצגה.</div>';
 }
 
+function contactFields(form,record){
+  const sandbox=state.environment==='sandbox';
+  $('patient-email-field').hidden=!sandbox;
+  $('patient-phone-label').textContent=sandbox?'נייד':'טלפון';
+  form.elements.phone.required=!sandbox;
+  if(form.elements.email){
+    form.elements.email.disabled=!sandbox;
+    form.elements.email.value=sandbox?(record?.email||''):'';
+  }
+}
 function openDialog(name) {
   if (state.busy) return;
   if (name === 'settings') {
@@ -294,7 +313,7 @@ function openDialog(name) {
   if (name === 'patient' || name === 'appointment') {
     if (!state.connected && !demo) { notice('יש להתחבר לקליניקה לפני הוספת נתונים.',true); return openDialog('settings'); }
     if (demo) { notice('זו סביבת הדגמה. שמירת נתונים תתאפשר לאחר חיבור לקליניקה.'); return; }
-    const form = $(name+'-form'); form.reset();delete state.editing[name];delete form.dataset.fingerprint;delete form.dataset.requestId;$(name+'-title').textContent=name==='patient'?'מטופל חדש':'פגישה חדשה';if(name==='patient')$('patient-status-field').hidden=true;
+    const form = $(name+'-form'); form.reset();delete state.editing[name];delete form.dataset.fingerprint;delete form.dataset.requestId;$(name+'-title').textContent=name==='patient'?'מטופל חדש':'פגישה חדשה';if(name==='patient'){contactFields(form);$('patient-status-field').hidden=true;}
     if (name === 'appointment') {
       if (!state.patients.length) { notice('יש להוסיף מטופל לפני רישום פגישה.',true); return; }
       form.elements.patientId.innerHTML = state.patients.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
@@ -313,6 +332,7 @@ function editRecord(type,id){
   const f=$(type+'-form');f.reset();delete f.dataset.fingerprint;delete f.dataset.requestId;
   state.editing[type]={...record};$(type+'-title').textContent=type==='patient'?'עריכת מטופל':'עריכת פגישה';
   if(type==='patient'){
+    contactFields(f,record);
     for(const key of ['name','phone','rate','status'])f.elements[key].value=record[key];$('patient-status-field').hidden=false;
   }else{
     f.elements.patientId.innerHTML=state.patients.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
@@ -321,8 +341,14 @@ function editRecord(type,id){
   $(type).showModal();
 }
 function fillRate() { const f=$('appointment-form'); f.elements.amount.value = state.patients.find(p => p.id === f.elements.patientId.value)?.rate ?? ''; }
+$('copy-reminder').addEventListener('click',async e=>{
+  const field=$('message-text');
+  try{await navigator.clipboard.writeText(field.value);e.target.textContent='ההודעה הועתקה ✓';}
+  catch{field.focus();field.select();e.target.textContent='ההודעה מסומנת להעתקה';}
+});
 function updateMessageLink() {
-  $('whatsapp-link').href = `https://wa.me/${phoneForWhatsApp(patient()?.phone)}?text=${encodeURIComponent($('message-text').value)}`;
+  if(manualReminder()){$('whatsapp-link').removeAttribute('href');return;}
+  $('whatsapp-link').href = `https://wa.me/${phoneForWhatsApp(state.environment==='sandbox'?sandboxMobile(patient()?.phone):patient()?.phone)}?text=${encodeURIComponent($('message-text').value)}`;
 }
 async function showPayment() {
   if (!chosen().length) return;
@@ -359,7 +385,11 @@ $('appointments-month').addEventListener('change',e=>{state.appointmentsMonth=e.
 $('month').addEventListener('change',e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){state.month=e.target.value;resetSelection();renderCollection();}});
 $('appointment-groups').addEventListener('change',e=>{const id=e.target.dataset.appointment;if(id){e.target.checked?state.selected.add(id):state.selected.delete(id);updateSelection();}});
 $('appointment-form').elements.patientId.addEventListener('change',fillRate);
-$('whatsapp').addEventListener('click',()=>{try{phoneForWhatsApp(patient()?.phone);$('message-text').value=paymentMessage(patient(),chosen(),localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings.clinicName||'',state.clinicSettings.whatsappTemplate||'');updateMessageLink();$('message').showModal();}catch(e){notice(e.message,true);}});
+$('whatsapp').addEventListener('click',()=>{try{
+ const manual=manualReminder();
+ $('whatsapp-link').hidden=manual;$('copy-reminder').hidden=!manual;$('copy-reminder').textContent='העתקת הודעה';
+ $('reminder-note').textContent=manual?'אפשר להעתיק את התזכורת ולשלוח אותה במייל ידנית.':'WhatsApp ייפתח עם ההודעה מוכנה. השליחה מתבצעת על ידך.';
+ $('message-text').value=paymentMessage(patient(),chosen(),localStorage.getItem('THERAPAY_SIGNATURE')||state.clinicSettings.clinicName||'',state.clinicSettings.whatsappTemplate||'');updateMessageLink();$('message').showModal();}catch(e){notice(e.message,true);}});
 $('message-text').addEventListener('input',updateMessageLink);
 if(demo) $('whatsapp-link').addEventListener('click',e=>{e.preventDefault();notice('מצב הדגמה · לא נפתחת שיחה למספר הבדוי.');$('message').close();});
 $('payment').addEventListener('click',showPayment);
@@ -377,10 +407,16 @@ for(const type of ['patient','appointment']) $(type+'-form').addEventListener('s
   const values=Object.fromEntries(new FormData(f));
   if(type==='patient')values.rate=Number(values.rate);else values.amount=Number(values.amount);
   if(editing){values.id=editing.id;values.expected=type==='patient'?{name:editing.name,phone:editing.phone,rate:editing.rate,status:editing.status}:{patientId:editing.patientId,date:editing.date,amount:editing.amount};}
+  if(type==='patient'&&state.environment==='sandbox'&&editing)values.expected.email=editing.email||'';
   const fingerprint=JSON.stringify(values);if(f.dataset.fingerprint!==fingerprint){f.dataset.fingerprint=fingerprint;f.dataset.requestId=uuid();}
   let formStatus=f.querySelector('[role=status]');if(formStatus)formStatus.remove();
   state.busy=true;b.disabled=true;b.innerHTML='<span class="spinner" aria-hidden="true"></span><span>שומר…</span>';f.setAttribute('aria-busy','true');
   try{
+    if(type==='patient'&&state.environment==='sandbox'){
+      if(state.contactPolicy!==1)throw Error('לפני שמירה יש לעדכן את קליניקת הבדיקה בהגדרות ← סנכרון מטופלים מ־Morning.');
+      if(!values.phone.trim()&&!values.email.trim())throw Error('יש להזין נייד או מייל.');
+      if(values.phone.trim()&&!sandboxMobile(values.phone))throw Error('יש להזין נייד תקין או להשאיר את השדה ריק.');
+    }
     await api((editing?'update':'add')+(type==='patient'?'Patient':'Appointment'),{...values,requestId:f.dataset.requestId});
     f.closest('dialog').close();delete f.dataset.fingerprint;delete f.dataset.requestId;delete state.editing[type];state.busy=false;
     try{await load();notice(editing?'השינויים נשמרו.':type==='patient'?'המטופל נוסף בהצלחה':'הפגישה נוספה בהצלחה');}catch(error){notice('השמירה הושלמה. יש לרענן את הנתונים דרך ההגדרות.',true);}

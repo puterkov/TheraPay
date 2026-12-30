@@ -171,7 +171,7 @@ test('real setup refuses an existing sandbox clinic without changing its saved c
  f.element('wizard-form').elements.existingPassword={value:'Password1!'};f.context.clinicRequest=async()=>({environment:'sandbox',clinicSettings:{onboardingComplete:true}});
  await assert.rejects(f.run('resumeClinic()'),/הקליניקה הקיימת מחוברת/);assert.equal(f.api.state.finished,false);assert.equal(f.api.state.morning.environment,'production');
 });
-for(const env of ['sandbox','production'])test(env+' setup preselects only explicit active records, filters missing contacts and allows opting out',()=>{
+for(const env of ['production'])test(env+' setup preselects only explicit active records, filters missing contacts and allows opting out',()=>{
  const f=fixture(false,new Map(),'?environment='+env);
  const clients=[...SAMPLE_CLIENTS,{id:'unknown',name:'Unknown'}].map(c=>f.context.mapForImport(c));
  const s=f.api.state;Object.assign(s,{clients,step:4,clientsLoaded:true});f.api.render();
@@ -204,7 +204,7 @@ for(const environment of ['production','sandbox'])test('interrupted '+environmen
  f.element('wizard-form').elements.existingPassword={value:'Password1!'};
  await f.api.next();assert.equal(s.step,4);assert.ok(s.clientsLoaded);
  assert.deepEqual(actions,['pilotProbe','getAllData','getMorningClientsPage']);
- assert.equal(s.clients.filter(c=>c.selected).length,3);assert.equal(s.clinic.defaultRate,410);
+ assert.equal(s.clients.filter(c=>c.selected).length,environment==='sandbox'?0:3);assert.equal(s.clinic.defaultRate,410);
  f.element('wizard-back').listeners.click();assert.equal(s.step,3);
  assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret|Password1!/);
  assert.match(f.element('wizard-content').innerHTML,/החיבור ל־Morning נשמר/);
@@ -242,4 +242,39 @@ test('recovery after client loading fails can retry without any further login or
  await assert.rejects(f.api.next(),/load failed/);assert.equal(s.step,3);
  assert.doesNotMatch(f.element('wizard-content').innerHTML,/morningKey|morningSecret/);
  await f.api.next();assert.equal(reads,1);assert.equal(loads,2);assert.equal(s.step,4);
+});
+test('sandbox selection saves a draft before templates, retries failures and imports only selected contacts at final confirmation',async()=>{
+ const f=fixture(false,new Map(),'?environment=sandbox'),s=f.api.state;
+ Object.assign(s,{step:4,initialized:true,clientsLoaded:true,activeToken:'test',profile:{name:'Owner',email:'test@example.org'},clinic:{clinicName:'test',password:'Password1!',passwordConfirm:'Password1!',defaultRate:360},resources:{backendUrl:'https://script.google.com/macros/s/demo/exec'}});
+ s.clients=[...SAMPLE_CLIENTS,{id:'extra',name:'blank',active:true,phone:'021234567'}].map(c=>f.context.mapForImport(c));
+ let snapshot={complete:true,clients:s.clients},blocked=true,partial=true;
+ f.context.clientLoadCache=()=>({read:async()=>snapshot,write:async v=>{if(blocked)throw Error('storage full');snapshot=structuredClone(v);},clear:()=>snapshot=null});
+ f.api.render();assert.equal(s.clients.some(c=>c.selected),false);
+ assert.doesNotMatch(f.element('client-picker').innerHTML,/data-client-field/);
+ const mark=(id,checked)=>f.documentListeners.find(e=>e.type==='change').fn({target:{type:'checkbox',checked,dataset:{clientId:id}}});
+ mark('DEMO-002',true);mark('DEMO-003',true);mark('extra',true);
+ assert.equal(s.clients.at(-1).phone,'');await assert.rejects(f.api.next(),/השלימו/);assert.equal(s.step,4);
+ mark('extra',false);s.clients[1].rate='430';
+ await assert.rejects(f.api.next(),/storage full/);assert.equal(s.step,4);
+ blocked=false;await f.api.next();assert.equal(s.step,5);assert.match(f.element('wizard-content').innerHTML,/name="whatsappTemplate"/);
+ assert.equal(snapshot.clients[1].rate,'430');assert.equal(snapshot.clients.filter(c=>c.selected).length,2);
+ f.element('wizard-form').elements={emailTemplate:{value:'mail'},whatsappTemplate:{value:'msg'}};
+ f.element('wizard-back').listeners.click();assert.equal(s.step,4);assert.equal(s.clients[1].rate,'430');
+ await f.api.next();await f.api.next();assert.equal(s.step,6);
+ const actions=[];
+ f.context.localStorage={setItem(){},removeItem(){}};
+ f.context.clinicRequest=async(url,action,payload)=>{
+   actions.push(action);
+   if(action==='importMorningClients'){
+     assert.equal(payload.allowContactUpdates,false);
+     assert.deepEqual(Array.from(payload.clients,c=>c.morningId),['DEMO-002','DEMO-003']);
+     assert.equal(payload.clients[0].rate,430);
+     return {imported:payload.clients.slice(0,partial?1:2).map(c=>({morningId:c.morningId,patientId:'PAT-'+c.morningId}))};
+   }
+   return {success:true};
+ };
+ await assert.rejects(f.api.next(),/לא כל המטופלים/);assert.equal(s.finished,false);assert.ok(snapshot);
+ assert.ok(!actions.includes('completeOnboarding'));
+ partial=false;await f.api.next();assert.equal(s.finished,true);assert.equal(snapshot,null);
+ assert.equal(actions.at(-1),'completeOnboarding');
 });

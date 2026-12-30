@@ -1,6 +1,6 @@
 // Shared by the review screen and the clinic's authenticated Apps Script.
 // Only explicit booleans count as Morning status. Missing records are never deltas.
-export function morningPlan_(patients,clients,defaultRate){
+export function morningPlan_(patients,clients,defaultRate,flexible=false){
   const text=v=>String(v??'').trim();
   const phone=v=>{
     let s=text(v).replace(/[^\d+]/g,'').replace(/^(?:\+972|00972|972)/,'0');
@@ -35,7 +35,7 @@ export function morningPlan_(patients,clients,defaultRate){
       if(patients.some(x=>!x.morningId&&((validPhone&&phone(x.phone)===mobile)||(email&&text(x.email).toLowerCase()===email.toLowerCase())))){
         issue('פרטי הקשר קיימים אצל מטופל ללא מזהה Morning. יש לבדוק את השיוך');continue;
       }
-      if(!validPhone||!email){issue('יש להשלים ב־Morning '+[!validPhone?'טלפון':'',!email?'מייל':''].filter(Boolean).join(' ו'));continue;}
+      if(flexible?!validPhone&&!email:!validPhone||!email){issue('יש להשלים ב־Morning '+[!validPhone?'טלפון':'',!email?'מייל':''].filter(Boolean).join(' ו'));continue;}
       change('add',null,{name,phone:mobile,email,rate:Number(defaultRate),status:'פעיל'});continue;
     }
     if(!['פעיל','לא פעיל'].includes(p.status)){issue('סטטוס המטופל בקליניקה אינו מוכר');continue;}
@@ -44,7 +44,7 @@ export function morningPlan_(patients,clients,defaultRate){
     if(!c.active)continue;
     if(validPhone&&phone(p.phone)!==mobile)change('phone',text(p.phone),mobile);
     if(email&&!emails.some(e=>e.toLowerCase()===text(p.email).toLowerCase()))change('email',text(p.email),email);
-    if(!validPhone||!email)issue('פרטי הקשר ב־Morning חלקיים. פרטים קיימים לא יימחקו');
+    if(flexible?!validPhone&&!email:!validPhone||!email)issue('פרטי הקשר ב־Morning חלקיים. פרטים קיימים לא יימחקו');
   }
   return result;
 }
@@ -100,7 +100,8 @@ function syncBootstrap(source,environment){
   const guard="if(environment_()!=='"+environment+"'||remote.active!==true)fail_('הלקוח אינו פעיל בחשבון Morning שנבחר. יש לרענן את הרשימה.');";
   const marker='// TheraPay '+environment+' Morning sync 2';
   const code=source.replace(/\r\n/g,'\n').trimEnd();
-  const suffix=marker+'\n'+morningPlan_.toString()+'\n'+morningApply_.toString();
+  const originalPlan=morningPlan_.toString().replace(',flexible=false','').replaceAll('flexible?!validPhone&&!email:','');
+  const suffix=marker+'\n'+originalPlan+'\n'+morningApply_.toString();
   if(code.endsWith(suffix)&&code.includes(route)&&code.includes(inject)&&code.includes(guard))return code;
   const before=code.split(entry)[0];
   const contact='var phone=pilotPhone_(selected.phone)';

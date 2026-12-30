@@ -6,9 +6,9 @@ import {trialPayload,visitNumber} from '../visits/clinic.js';
 import {israelNow,weekSlots,defaults,appointmentText} from '../visits/shared.js';
 const source=readFileSync('app.js','utf8');
 const session=source.slice(source.indexOf('let visitSession='),source.indexOf('async function load(options='))
-  .replace("await import('./visits/clinic.js?v=live1')","await loadVisits()")
+  .replace("await import('./visits/clinic.js?v=contact1')","await loadVisits()")
   .replace("await import('./visits/activation.js?v=live1')","await loadActivation()")
-  .replace("await import('./onboarding/morning-panel.js?v=live1')","await loadMorning()");
+  .replace("await import('./onboarding/morning-panel.js?v=contact1')","await loadMorning()");
 const approved=source.match(/tag==='([a-f0-9]{64})'/)[1];
 function fixture(env='sandbox',matches=true){
   let calls=0,opened,endpoint=env==='production'?'https://script.google.com/macros/s/LIVE/exec':'sandbox';
@@ -145,9 +145,10 @@ test('mobile controls create an anonymized offer and link the reply locally',asy
  server.push({...server[0],id:'other-missing-phone',status:'selected'});
  await click('refresh');await new Promise(resolve=>setImmediate(resolve));
  await click('log:other-missing-phone');
- assert.match($('visit-status').textContent,/חסר מספר תקין/);
+ assert.match($('visit-status').textContent,/אפשר להעתיק את האישור/);
  assert.equal(opened.length,1);
- assert.match($('visit-body').innerHTML,/אין עדכונים פתוחים/);
+ assert.match($('visit-body').innerHTML,/העתקת הודעה/);
+ assert.doesNotMatch($('visit-body').innerHTML,/wa\.me/);
  assert.doesNotMatch(JSON.stringify([...store]),/patient-private-id|052-000|972520000002|שם בדיקה/);
 });
 test('visit recipients use Israeli international format and missing numbers never open a chooser',()=>{

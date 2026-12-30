@@ -28,3 +28,9 @@
 #morning-preview #visit-morning details{margin:10px 0}
 #morning-preview .notice:empty{display:none}
 #visit-morning .morning-line{display:block;border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere;color:#f1f5f9}
+#visit-morning .morning-pages{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
+#visit-morning .contact-details{padding:4px 14px 8px;background:#153331;border-radius:12px;overflow-wrap:anywhere}
+#visit-morning .contact-details p{margin:8px 0;line-height:1.7}
+#morning-count{color:var(--muted);font-size:14px}
+#visit-morning #morning-search{width:100%;min-width:0}
+#contact-update{margin-bottom:12px}
