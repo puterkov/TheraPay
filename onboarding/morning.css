@@ -1,0 +1,30 @@
+#visit-preferences #visit-morning{background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:0 16px;margin:0 0 12px;min-width:0;scroll-margin:12px}
+#visit-morning[open]{padding-bottom:15px!important}
+#visit-morning>summary{display:flex;gap:12px;align-items:center;min-height:77px;cursor:pointer;padding-block:10px;color:#f1f5f9}
+#visit-morning>summary>span{display:grid;gap:4px;min-width:0;line-height:1.45}
+#visit-morning summary small,#visit-morning .morning-item small{color:var(--muted);font-size:13px;font-weight:400}
+#visit-morning summary svg{color:var(--green);flex-shrink:0}
+#visit-morning .morning-info{font-size:14px;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+#visit-morning button{font-size:14px;padding:10px 12px;max-width:100%}
+#visit-morning .morning-item{display:flex;gap:10px;align-items:center;min-height:54px;padding-block:12px;border-top:1px solid var(--line);font-size:14px;cursor:pointer;line-height:1.6}
+#visit-morning .morning-item span{min-width:0;overflow-wrap:anywhere}
+#visit-morning .morning-item small{display:block}
+#visit-morning .morning-item:has(input:checked) strong{color:#5eead4}
+#morning-next,#morning-apply{margin-top:10px;width:100%}
+#morning-result{color:var(--green);line-height:1.6;font-size:14px}
+#morning-result:empty{display:none}
+#morning-result.error{color:#ffb4a9}
+#morning-preview main{max-width:620px;margin:0 auto;padding:20px 14px}
+#morning-preview h1{font-size:24px}
+#morning-preview header{display:flex;justify-content:space-between;align-items:center}
+#morning-preview header span{font-size:13px;color:#ffda81}
+#morning-preview .preview-links{display:flex;gap:8px;flex-wrap:wrap}
+#morning-preview .preview-links>*{font-size:14px;flex:1}
+#morning-preview .preview-intro{font-size:15px;line-height:1.65;color:var(--muted)}
+#morning-preview details summary{cursor:pointer}
+#morning-preview #visit-morning>summary:before{display:none}
+#morning-preview #visit-morning summary{font-size:15px}
+#morning-preview #visit-morning>summary{color:#f1f5f9}
+#morning-preview #visit-morning details{margin:10px 0}
+#morning-preview .notice:empty{display:none}
+#visit-morning .morning-line{display:block;border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere;color:#f1f5f9}

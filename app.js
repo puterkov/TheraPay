@@ -94,7 +94,22 @@ async function mountVisitSession(endpoint){
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint));
     const tag=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
     const isTrial=tag==='857232fbf14e89db5541b63cf993d31fae83c9b8d71eb22a28080fc7a59f1881';
-    if(!active()||isTrial===live)return;
+    if(!active()||live&&isTrial)return;
+    const mountMorning=async()=>{
+      const {mountMorningSync}=await import('./onboarding/morning-panel.js?v=sb1');
+      if(!active())return;
+      mountMorningSync({$,esc,active,endpoint,state,signal:session.signal,
+        request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},
+        reload:async(message,failed)=>{
+          if(!active())return;
+          await load();
+          if(apiUrl()===endpoint&&state.connected)notice(message,failed);
+        }});
+    };
+    if(!live&&!isTrial){
+      if(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint))await mountMorning();
+      return;
+    }
     if(live&&state.clinicSettings?.liveVisits!==1){
       const {offerActivation}=await import('./visits/activation.js?v=live1');
       if(active())offerActivation({$,active,endpoint,signal:session.signal,openSettings:()=>openDialog('settings'),check:()=>api('visitVersion'),reload:()=>load()});
@@ -104,6 +119,9 @@ async function mountVisitSession(endpoint){
     const {initVisits}=await import('./visits/clinic.js?v=live1');
     if(!active())return;
     await initVisits({$,esc,state,view,today,active,live,tag,signal:session.signal,endpoint,request:(...args)=>{if(!active())throw Error('החיבור לקליניקה השתנה.');return api(...args);},openSettings:()=>openDialog('settings'),setRemember:enabled=>{if(active()&&accessToken())rememberAccess(accessToken(),enabled);}});
+    if(!live&&active()&&$('settings-form').querySelector){
+      try{await mountMorning();}catch{if(active())notice('טעינת הסנכרון מ־Morning נכשלה. נסו לרענן את העמוד.',true);}
+    }
   }catch{
     if(active())notice('טעינת תיאום הפגישות נכשלה. נסו לרענן את הדף.',true);
   }

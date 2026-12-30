@@ -1,3 +1,4 @@
+import {sandboxBootstrap,morningPlan_} from '../onboarding/morning-sync.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -61,14 +62,14 @@ test('workspace creation checkpoints only resource metadata, and never overwrite
  assert.ok(!JSON.stringify(checkpoints).includes(result.bootstrapSecret));assert.ok(!JSON.stringify(checkpoints).includes('short-lived-google-token'));
  const forbidden=[];await assert.rejects(provisionWorkspace({token:'token',ownerEmail:'owner@example.com',clinicName:'Clinic',metadata:{ownerEmail:'owner@example.com',spreadsheetId:'UNRELATED'},core,bootstrap,request:async(t,url,opt={})=>{forbidden.push(opt.method);return {id:'UNRELATED',appProperties:{}};}}),/לא שינינו/);assert.ok(!forbidden.includes('PUT'));assert.ok(!forbidden.includes('PATCH'));
 });
-function fixture(){
+function fixture(sync=false){
  const writes=[],requests=[];const sheets={};
  class Sheet{constructor(name,rows){this.name=name;this.rows=rows;}getName(){return this.name;}getLastRow(){return this.rows.length;}appendRow(row){this.rows.push([...row]);writes.push(this.name);}hideSheet(){}getDataRange(){return {getValues:()=>this.rows.map(r=>[...r])};}getRange(r,c,h=1,w=1){return {setValue:v=>{this.rows[r-1]??=[];this.rows[r-1][c-1]=v;writes.push(this.name);},setValues:vs=>{for(let i=0;i<h;i++)for(let j=0;j<w;j++){this.rows[r+i-1]??=[];this.rows[r+i-1][c+j-1]=vs[i][j];}writes.push(this.name);}};}}
  sheets.Patients=new Sheet('Patients',[['מזהה מטופל','שם מלא','טלפון','תעריף ברירת מחדל','סטטוס','morning_client_id','מייל']]);
  sheets.Appointments=new Sheet('Appointments',[['מזהה פגישה','תאריך ושעה','תאריך','שם המטופל','סכום לתשלום','סטטוס תשלום','אמצעי תשלום','מספר חשבונית','morning_status','pdf_url','מזהה מטופל']]);
  const props={};let locked=false;let rejectToken=false;let client={id:'M1',name:'נועה',active:true,send:false,phone:'',emails:[],taxId:'123',remarks:'keep'};
  const response=(status,data)=>({getResponseCode:()=>status,getContentText:()=>JSON.stringify(data)});
- const ss={getSheetByName:name=>sheets[name],getName:()=> 'Clinic',insertSheet:name=>(sheets[name]=new Sheet(name,[]))};
+ const ss={getId:()=> 'S1',getSheetByName:name=>sheets[name],getName:()=> 'Clinic',insertSheet:name=>(sheets[name]=new Sheet(name,[]))};
  const context={console,Date,JSON,Number,String,Array,Object,Math,isFinite,isNaN,Error,
  PILOT_BOOTSTRAP:{ownerEmail:'owner@example.com',spreadsheetId:'S1',bootstrapSecret:'private-bootstrap',registryUrl:'https://script.google.com/macros/s/REGISTRY/exec'},
  SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:id=>{assert.equal(id,'S1');return ss;},flush(){}},
@@ -78,7 +79,7 @@ function fixture(){
  Utilities:{formatDate:d=>d.toISOString().slice(0,10)},
  UrlFetchApp:{fetch:(url,options={})=>{requests.push({url,options});if(url.includes('/oauth/token'))return response(rejectToken?401:200,rejectToken?{}:{access_token:'short-lived-morning-token'});if(url.endsWith('/clients/search'))return response(200,{pages:2,total:101,items:[client]});if(url.endsWith('/clients/M1')){if(options.method==='put'){Object.assign(client,JSON.parse(options.payload));return response(200,client);}return response(200,client);}if(url.includes('/REGISTRY/'))return response(200,{success:true});throw new Error('Unexpected URL');}}
  };
- vm.createContext(context);vm.runInContext(core.replace('function doPost(e)','function clinicDoPost(e)')+'\n'+bootstrap,context);
+ vm.createContext(context);vm.runInContext(core.replace('function doPost(e)','function clinicDoPost(e)')+'\n'+(sync?sandboxBootstrap(bootstrap):bootstrap),context);
  const call=(action,values={})=>JSON.parse(context.doPost({postData:{contents:JSON.stringify({action,...values})}}).body);
  const init={bootstrapToken:'private-bootstrap',password:'User123!',clinicName:'Clinic',defaultRate:350,morningKey:'private-key',morningSecret:'private-secret',environment:'sandbox',registrationReceipt:'minimal-receipt'};
  return {props,sheets,writes,requests,context,init,call,get client(){return client;},set rejectToken(v){rejectToken=v;}};
@@ -109,4 +110,41 @@ test('bootstrap rejects weak passwords before Morning requests and accepts eight
  }
  const f=fixture();assert.equal(f.call('initializeClinic',f.init).success,true);
  assert.equal(f.call('getAllData',{accessToken:f.init.password}).success,true);
+});
+test('private sandbox applies reviewed deltas only, preserves rates and refuses a stale snapshot',()=>{
+ const f=fixture(true);const auth={accessToken:f.init.password};assert.equal(f.call('initializeClinic',f.init).success,true);
+ assert.equal(f.call('morningSyncVersion',auth).morningSync,1);
+ assert.equal(f.call('applyMorningSync').code,'AUTH');
+ const c=f.client;Object.assign(c,{mobile:'0501111111',emails:['n@example.org']});
+ const plan=()=>morningPlan_(f.context.patients_(),[c],350);
+ const apply=changes=>f.call('applyMorningSync',{...auth,changes});
+ const first=plan();assert.equal(first[0].kind,'add');
+ assert.equal(apply(first).applied,1);assert.equal(apply(first).code,'CONFLICT');
+ const row=f.sheets.Patients.rows[1];row[3]=440;
+ c.mobile='0522222222';c.emails=['new@example.org'];
+ const changes=plan();assert.deepEqual(changes.map(p=>p.kind),['phone','email']);
+ assert.equal(apply(changes.slice(0,1)).applied,1);assert.equal(row[6],'n@example.org');
+ c.emails=['newer@example.org'];assert.equal(apply(changes.slice(1)).code,'CONFLICT');
+ assert.equal(apply(plan()).success,true);assert.equal(row[6],'newer@example.org');
+ c.active=false;assert.equal(apply(plan()).applied,1);assert.equal(row[4],'לא פעיל');
+ assert.equal(f.call('importMorningClients',{...auth,clients:[{morningId:'M1',rate:200,phone:c.mobile,email:c.emails[0]}]}).success,false);
+ c.active=true;assert.equal(apply(plan()).applied,1);assert.equal(row[4],'פעיל');
+ assert.equal(row[3],440);assert.equal(f.sheets.Patients.rows.length,2);
+ assert.ok(f.writes.every(sheet=>sheet==='Patients'));assert.ok(f.requests.every(r=>r.options.method!=='put'));
+ assert.deepEqual(plan(),[]);
+ f.props.MORNING_ENV='production';assert.equal(apply(first).success,false);assert.equal(f.call('morningSyncVersion',auth).success,false);
+});
+test('Morning sandbox ignores missing and unknown clients, conflicts and invalid details',()=>{
+ const p={id:'pat',name:'אור',phone:'0501111111',email:'a@b.co',rate:450,status:'פעיל',morningId:'A'};
+ const c={id:'B',name:p.name,phone:p.phone,emails:[p.email],active:true};
+ for(const rows of [[],[c],[{...c,active:false}],[{...c,id:'A',active:undefined}],[{...c,id:'A',active:null}],[{...c,name:'זיו',phone:''}],[{...c,id:'A',phone:'',emails:[]}]]){
+   assert.equal(morningPlan_([p],rows,350).filter(x=>x.kind).length,0);
+ }
+ assert.equal(morningPlan_([p],[{...c,id:'A',phone:'+972501111111',emails:['other@example.com','A@B.co']}],350).length,0);
+ assert.throws(()=>morningPlan_([p],[c,c],350));
+ assert.equal(morningPlan_([p,p],[{...c,id:'A',active:false}],350)[0].kind,undefined);
+ assert.equal(morningPlan_([{...p,morningId:''}],[{...c,name:'another'}],350)[0].kind,undefined);
+ const patched=sandboxBootstrap(bootstrap);assert.equal(sandboxBootstrap(patched),patched);
+ assert.throws(()=>sandboxBootstrap(bootstrap.replace('req.accessToken!==secret','false')));
+ assert.ok(!bootstrap.includes('applyMorningSync'));
 });

@@ -171,3 +171,17 @@ test('real setup refuses an existing sandbox clinic without changing its saved c
  f.element('wizard-form').elements.existingPassword={value:'Password1!'};f.context.clinicRequest=async()=>({environment:'sandbox',clinicSettings:{onboardingComplete:true}});
  await assert.rejects(f.run('resumeClinic()'),/הקליניקה הקיימת מחוברת/);assert.equal(f.api.state.finished,false);assert.equal(f.api.state.morning.environment,'production');
 });
+test('sandbox setup preselects only explicit active records, filters missing contacts and allows opting out',()=>{
+ const f=fixture(false,new Map(),'?environment=sandbox');
+ const clients=[...SAMPLE_CLIENTS,{id:'unknown',name:'Unknown'}].map(c=>f.context.mapForImport(c));
+ const s=f.api.state;Object.assign(s,{clients,step:4,clientsLoaded:true});f.api.render();
+ assert.deepEqual(clients.map(c=>c.selected),[true,true,true,false,false]);
+ assert.match(f.element('morning-filters').innerHTML,/3 פעילים · 1 לא פעילים · 1 ללא סטטוס/);
+ assert.doesNotMatch(f.element('client-picker').innerHTML,/DEMO-004|Unknown/);
+ const toggle=(id,checked)=>f.documentListeners.find(e=>e.type==='change').fn({target:{id,checked,dataset:{}}});
+ toggle('include-inactive',true);assert.match(f.element('client-picker').innerHTML,/DEMO-004"  disabled/);
+ toggle('only-incomplete',true);assert.equal((f.element('client-picker').innerHTML.match(/<article/g)||[]).length,2);
+ toggle('active-all',false);assert.equal(clients.filter(c=>c.selected).length,0);
+ toggle('active-all',true);assert.equal(clients.filter(c=>c.selected).length,3);
+ const live=fixture(false,new Map(),'?environment=production');assert.equal(live.context.mapForImport(SAMPLE_CLIENTS[0]).selected,false);
+});
